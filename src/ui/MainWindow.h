@@ -46,6 +46,7 @@ namespace yuli::vault::ui {
 class IpcClient;
 class UnlockView;
 class PasswordBookView;
+class SafeView;
 class InputView;
 class GeneratorView;
 class SettingsView;
@@ -144,6 +145,7 @@ private:
 
     // 侧边栏
     QPushButton* nav_book_btn_ = nullptr;
+    QPushButton* nav_safe_btn_ = nullptr;
     QPushButton* nav_input_btn_ = nullptr;
     QPushButton* nav_generator_btn_ = nullptr;
     QPushButton* nav_settings_btn_ = nullptr;
@@ -167,6 +169,7 @@ private:
 
     // 功能视图
     PasswordBookView* book_view_ = nullptr;
+    SafeView* safe_view_ = nullptr;
     InputView* input_view_ = nullptr;
     GeneratorView* generator_view_ = nullptr;
     SettingsView* settings_view_ = nullptr;

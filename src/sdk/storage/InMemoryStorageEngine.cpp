@@ -146,6 +146,17 @@ core::Result<core::PasswordEntry> InMemoryStorageEngine::get_entry(int64_t id) {
     return core::Result<core::PasswordEntry>::Ok(std::move(out));
 }
 
+core::Error InMemoryStorageEngine::set_entry_sort_order(int64_t id, int32_t sort_order) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = find_by_id(id);
+    if (it == entries_.end()) {
+        return core::Error(core::ErrorCode::NotFound,
+                           "set_entry_sort_order: id not found");
+    }
+    it->sort_order = sort_order;
+    return core::Error{};
+}
+
 core::Result<std::vector<core::PasswordEntry>>
 InMemoryStorageEngine::search_entries(const core::SearchQuery& query) {
     std::lock_guard<std::mutex> lock(mutex_);

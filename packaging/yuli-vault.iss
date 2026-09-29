@@ -13,7 +13,7 @@
 ; ============================================================================
 
 #define MyAppName "Yuli Vault"
-#define MyAppVersion "4.0.0"
+#define MyAppVersion "4.1.0"
 #define MyAppPublisher "Yuli Vault"
 #define MyAppExeName "yuli-vault-ui.exe"
 #define MyAppServiceName "yuli-vault-service.exe"

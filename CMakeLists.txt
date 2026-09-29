@@ -20,7 +20,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(YuliVault
-    VERSION 4.0.0
+    VERSION 4.1.0
     DESCRIPTION "Yuli Vault - local encrypted e-vault"
     LANGUAGES CXX
 )

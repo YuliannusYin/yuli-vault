@@ -46,16 +46,18 @@ flowchart LR
 
 `VaultItem` (`src/sdk/core/Types.h`):
 
-- Header (plaintext on disk): `id`, `type`, `title`, `tags`, timestamps
-- Type payload: login fields (`account`, `username`, `password`, `website`, `note`) encoded by `encode_item_payload`
-- `VaultItemType`: Login (1), SecureNote (2), Card (3), Identity (4), Custom (5)
+- Header (plaintext on disk): `id`, `type`, `title`, `tags`, `parent_id`, `sort_order`, timestamps
+- Type payload: `account`, `username`, `password`, `website`, `note` encoded by `encode_item_payload`. A page stores Markdown in `note`.
+- `VaultItemType`: Login (1), SecureNote (2), Card (3), Identity (4), Custom (5), Notebook (6), Group (7)
 - `PasswordEntry` is a compatibility alias of `VaultItem`
 
-This release only edits Login items. Unknown or non-login types still list with a type badge; opening them asks the user to upgrade.
+The safe is one root. It holds pages (`SecureNote`) and notebooks. A notebook holds pages and one level of groups. A group holds pages. The same page can move between the root, a notebook, and a group. `parent_id == 0` is the root. `sort_order` orders siblings. Login items stay outside that tree.
 
-## 4. Schema v3
+The Vault view edits login items. The Safe view edits pages, notebooks, and groups. Card, identity, and custom items still list in Vault and ask for an upgrade when opened.
 
-`settings.schema_version = 3`. Table `vault_items`:
+## 4. Schema v4
+
+`settings.schema_version = 4`. Table `vault_items`:
 
 | Column | Notes |
 | --- | --- |
@@ -63,7 +65,11 @@ This release only edits Login items. Unknown or non-login types still list with 
 | `title` | plaintext |
 | `payload` | encoded type fields; ciphertext when a program password is on |
 | `iv` / `tag` | AES-GCM; empty in plaintext mode |
+| `parent_id` | `0` = safe root. Plaintext |
+| `sort_order` | order among siblings. Plaintext |
 | timestamps | unix seconds |
+
+Opening a v3 database adds `parent_id` and `sort_order` (default 0) and sets the schema version to 4.
 
 `entry_tags` points at `vault_items`. `tags`, `generated_passwords`, and `settings` stay.
 
@@ -72,14 +78,15 @@ This release only edits Login items. Unknown or non-login types still list with 
 - No `vault.meta`: migrate immediately on service start
 - With `vault.meta`: keep v2 while locked; after a successful Unlock, re-encrypt payloads in one pass and drop `passwords`
 - Do not DROP/recreate in a way that discards user rows
+- The rewritten table is schema v4 (`parent_id` and `sort_order` default to 0)
 
 ## 5. Encryption
 
-When a program password is enabled, ServiceCore encrypts the **entire payload blob**, not only the password. Title, type, and tags remain searchable without the key. Account, username, website, and notes are filtered in memory after decrypt.
+When a program password is enabled, ServiceCore encrypts the **entire payload blob**, not only the password. Title, type, tags, parent, and sort order remain searchable without the key. Account, username, website, and notes are filtered in memory after decrypt.
 
 `vault.meta` still stores salt + Argon2id-wrapped `encryption_key` (KEK). Magic bytes of `vault.meta` are unchanged so copied PwdVault files open.
 
-IPC protocol **version is 2** (VaultItem gained a type byte). UI and service ship together.
+IPC protocol **version is 3** (`VaultItem` carries `parent_id` and `sort_order`). UI and service ship together.
 
 ## 6. SDK layout
 

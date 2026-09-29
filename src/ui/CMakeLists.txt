@@ -74,6 +74,7 @@ set(YULI_VAULT_UI_SOURCES
     views/UnlockView.cpp
     views/ProgramPasswordDialog.cpp
     views/PasswordBookView.cpp
+    views/SafeView.cpp
     views/PasswordBookDelegate.cpp
     views/PasswordBookModel.cpp
     views/InputView.cpp

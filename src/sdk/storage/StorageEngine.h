@@ -4,9 +4,11 @@
 //
 // Yuli Vault SQLite storage engine.
 //
-// Schema v3 (settings.schema_version = 3):
-//   vault_items (id, type, title, payload, iv, tag, created_at, updated_at)
+// Schema v4 (settings.schema_version = 4):
+//   vault_items (id, type, title, payload, iv, tag, created_at, updated_at,
+//                parent_id, sort_order)
 //   tags / entry_tags (FK → vault_items) / generated_passwords / settings
+// v3 databases gain parent_id and sort_order on open.
 //
 // A copied PwdVault v2 database keeps the `passwords` table until
 // migrate_v2_to_v3() rewrites rows in a single transaction. That path never
@@ -45,6 +47,7 @@ public:
     core::Result<core::PasswordEntry> update_entry(const core::PasswordEntry& entry) override;
     core::Error remove_entry(int64_t id) override;
     core::Result<core::PasswordEntry> get_entry(int64_t id) override;
+    core::Error set_entry_sort_order(int64_t id, int32_t sort_order) override;
     core::Result<std::vector<core::PasswordEntry>> search_entries(
         const core::SearchQuery& query) override;
     core::Result<std::vector<core::PasswordEntry>> list_entries() override;
@@ -101,6 +104,7 @@ private:
     core::Error init_schema();
 
     core::Error create_v3_item_tables();
+    core::Error ensure_safe_tree_columns();
     core::Error write_schema_version(int version);
     core::ByteVec payload_for_store(const core::VaultItem& entry) const;
 

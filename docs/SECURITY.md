@@ -47,7 +47,7 @@ Changing the program password rewraps `encryption_key` (items stay). Disabling i
 ## 4. Limits (honest)
 
 - Windows only; named pipe is local but not a full sandbox
-- Title, type, and tags remain plaintext
+- Title, type, tags, parent, and sort order remain plaintext, including page, notebook, and group names
 - UI clipboard holds secrets until the 30-second clear
 - Dual-process isolation is not a kernel boundary
 - No remote sync, attachments, TOTP, or import in this release

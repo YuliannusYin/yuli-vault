@@ -38,6 +38,7 @@ enum class CommandId : uint16_t {
     GetEntry         = 0x0203,  ///< 按 id 获取单条条目
     SearchEntries    = 0x0204,  ///< 按 SearchQuery 搜索
     ListEntries      = 0x0205,  ///< 列出全部条目
+    ReorderChildren  = 0x0206,  ///< 重排某个容器内的安全柜子项
 
     GeneratePassword = 0x0300,  ///< 按选项生成密码
     EstimateStrength = 0x0301,  ///< 评估给定密码的强度（熵 bit 数）

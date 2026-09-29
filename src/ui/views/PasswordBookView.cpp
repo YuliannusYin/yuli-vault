@@ -632,7 +632,13 @@ void PasswordBookView::on_search_text_changed(const QString& text) {
 }
 
 void PasswordBookView::populate_list(const std::vector<core::PasswordEntry>& new_entries) {
-    entries_ = new_entries;
+    entries_.clear();
+    entries_.reserve(new_entries.size());
+    for (const auto& entry : new_entries) {
+        if (!core::is_safe_tree_item(entry.type)) {
+            entries_.push_back(entry);
+        }
+    }
     model_->set_entries(entries_);
 
     emit entry_count_changed(static_cast<int>(entries_.size()));

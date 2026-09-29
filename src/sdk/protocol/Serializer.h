@@ -152,6 +152,9 @@ template <> core::Result<SearchEntriesRequest> deserialize<SearchEntriesRequest>
 template <> core::ByteVec serialize<ListEntriesRequest>(const ListEntriesRequest&);
 template <> core::Result<ListEntriesRequest> deserialize<ListEntriesRequest>(core::ByteSpan);
 
+template <> core::ByteVec serialize<ReorderChildrenRequest>(const ReorderChildrenRequest&);
+template <> core::Result<ReorderChildrenRequest> deserialize<ReorderChildrenRequest>(core::ByteSpan);
+
 template <> core::ByteVec serialize<GeneratePasswordRequest>(const GeneratePasswordRequest&);
 template <> core::Result<GeneratePasswordRequest> deserialize<GeneratePasswordRequest>(core::ByteSpan);
 
@@ -246,6 +249,9 @@ template <> core::Result<SearchEntriesResponse> deserialize<SearchEntriesRespons
 
 template <> core::ByteVec serialize<ListEntriesResponse>(const ListEntriesResponse&);
 template <> core::Result<ListEntriesResponse> deserialize<ListEntriesResponse>(core::ByteSpan);
+
+template <> core::ByteVec serialize<ReorderChildrenResponse>(const ReorderChildrenResponse&);
+template <> core::Result<ReorderChildrenResponse> deserialize<ReorderChildrenResponse>(core::ByteSpan);
 
 template <> core::ByteVec serialize<GeneratePasswordResponse>(const GeneratePasswordResponse&);
 template <> core::Result<GeneratePasswordResponse> deserialize<GeneratePasswordResponse>(core::ByteSpan);

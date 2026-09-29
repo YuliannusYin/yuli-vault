@@ -40,10 +40,11 @@ public:
     core::Result<core::PasswordEntry> update_entry(const core::PasswordEntry& entry) override;
     core::Error remove_entry(int64_t id) override;
     core::Result<core::PasswordEntry> get_entry(int64_t id) override;
+    core::Error set_entry_sort_order(int64_t id, int32_t sort_order) override;
     core::Result<std::vector<core::PasswordEntry>> search_entries(
         const core::SearchQuery& query) override;
     core::Result<std::vector<core::PasswordEntry>> list_entries() override;
-    int schema_version() override { return 3; }
+    int schema_version() override { return 4; }
     core::Error migrate_v2_to_v3(
         const std::function<core::Result<core::VaultItem>(core::VaultItem)>&) override {
         return core::Error{};

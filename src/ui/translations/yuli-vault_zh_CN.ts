@@ -94,12 +94,20 @@
 <translation>自定义</translation>
 </message>
 <message>
+<source>Group</source>
+<translation>分组</translation>
+</message>
+<message>
 <source>Identity</source>
 <translation>身份</translation>
 </message>
 <message>
 <source>Login</source>
 <translation>登录</translation>
+</message>
+<message>
+<source>Notebook</source>
+<translation>本子</translation>
 </message>
 <message>
 <source>Secure note</source>
@@ -596,6 +604,18 @@ Place the service next to the UI executable.</source>
 <message>
 <source>Reconnected, but the vault is locked. Enter the program password.</source>
 <translation>已重新连接到服务，但保险库已锁定，请输入程序密码解锁。</translation>
+</message>
+<message>
+<source>Safe</source>
+<translation>保险柜</translation>
+</message>
+<message>
+<source>Safe (Ctrl+5)</source>
+<translation>保险柜 (Ctrl+5)</translation>
+</message>
+<message>
+<source>Documents and notebooks</source>
+<translation>文档和本子</translation>
 </message>
 <message>
 <source>Service connected</source>
@@ -1295,6 +1315,109 @@ Place the service next to the UI executable.</source>
 <message>
 <source>Yuli Vault — Unlock</source>
 <translation>Yuli Vault — 解锁</translation>
+</message>
+</context>
+<context>
+<name>yuli::vault::ui::SafeView</name>
+<message>
+<source>A group can only be created inside a notebook.</source>
+<translation>分组只能建在本子里。</translation>
+</message>
+<message>
+<source>Cancel</source>
+<translation>取消</translation>
+</message>
+<message>
+<source>Delete</source>
+<translation>删除</translation>
+</message>
+<message>
+<source>Delete this group and its pages?</source>
+<translation>删除这个分组和里面的页面？</translation>
+</message>
+<message>
+<source>Delete this notebook and everything inside it?</source>
+<translation>删除这个本子以及里面的全部内容？</translation>
+</message>
+<message>
+<source>Delete this page?</source>
+<translation>删除这个页面？</translation>
+</message>
+<message>
+<source>Discard</source>
+<translation>不保存</translation>
+</message>
+<message>
+<source>Group</source>
+<translation>分组</translation>
+</message>
+<message>
+<source>Markdown</source>
+<translation>Markdown</translation>
+</message>
+<message>
+<source>Move down</source>
+<translation>下移</translation>
+</message>
+<message>
+<source>Move up</source>
+<translation>上移</translation>
+</message>
+<message>
+<source>New group</source>
+<translation>新建分组</translation>
+</message>
+<message>
+<source>New notebook</source>
+<translation>新建本子</translation>
+</message>
+<message>
+<source>New page</source>
+<translation>新建页面</translation>
+</message>
+<message>
+<source>Notebook</source>
+<translation>本子</translation>
+</message>
+<message>
+<source>Page</source>
+<translation>页面</translation>
+</message>
+<message>
+<source>Safe</source>
+<translation>保险柜</translation>
+</message>
+<message>
+<source>Save</source>
+<translation>保存</translation>
+</message>
+<message>
+<source>Save changes to "%1"?</source>
+<translation>保存对“%1”的修改？</translation>
+</message>
+<message>
+<source>Select a page, or create one.</source>
+<translation>选择一个页面，或新建一个。</translation>
+</message>
+<message>
+<source>Tags</source>
+<translation>标签</translation>
+</message>
+<message>
+<source>Title</source>
+<translation>标题</translation>
+</message>
+<message>
+<source>Title is required.</source>
+<translation>标题不能为空。</translation>
+</message>
+<message>
+<source>Unsaved changes</source>
+<translation>未保存的修改</translation>
+</message>
+<message>
+<source>Untitled</source>
+<translation>未命名</translation>
 </message>
 </context>
 </TS>

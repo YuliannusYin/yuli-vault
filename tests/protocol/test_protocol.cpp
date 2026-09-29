@@ -223,6 +223,22 @@ TEST(ProtocolCoreRoundtrip, PasswordEntry) {
     EXPECT_EQ(got.updated_at, orig.updated_at);
     EXPECT_EQ(got.iv, orig.iv);
     EXPECT_EQ(got.tag, orig.tag);
+    EXPECT_EQ(got.parent_id, orig.parent_id);
+    EXPECT_EQ(got.sort_order, orig.sort_order);
+}
+
+TEST(ProtocolCoreRoundtrip, PasswordEntryKeepsSafeTreeFields) {
+    using namespace yuli::vault::protocol;
+    auto orig = make_sample_entry();
+    orig.type = yuli::vault::core::VaultItemType::Notebook;
+    orig.parent_id = 42;
+    orig.sort_order = 7;
+    auto bytes = serialize(orig);
+    auto r = deserialize<yuli::vault::core::PasswordEntry>(bytes);
+    ASSERT_TRUE(r.ok()) << r.error().what();
+    EXPECT_EQ(r.value().type, yuli::vault::core::VaultItemType::Notebook);
+    EXPECT_EQ(r.value().parent_id, 42);
+    EXPECT_EQ(r.value().sort_order, 7);
 }
 
 TEST(ProtocolCoreRoundtrip, VaultItemTypeIsPreserved) {

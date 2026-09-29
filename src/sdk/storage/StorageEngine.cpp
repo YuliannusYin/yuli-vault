@@ -190,7 +190,9 @@ core::Error StorageEngine::create_v3_item_tables() {
             iv          BLOB NOT NULL,
             tag         BLOB NOT NULL,
             created_at  INTEGER NOT NULL,
-            updated_at  INTEGER NOT NULL
+            updated_at  INTEGER NOT NULL,
+            parent_id   INTEGER NOT NULL DEFAULT 0,
+            sort_order  INTEGER NOT NULL DEFAULT 0
         );
     )SQL");
     if (!err.ok()) return err;
@@ -210,6 +212,41 @@ core::Error StorageEngine::create_v3_item_tables() {
     )SQL");
     if (!err.ok()) return err;
     return exec_sql("CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id);");
+}
+
+core::Error StorageEngine::ensure_safe_tree_columns() {
+    if (db_ == nullptr) {
+        return core::Error(core::ErrorCode::StorageError, "database not opened");
+    }
+    bool has_parent = false;
+    bool has_sort = false;
+    sqlite3_stmt* raw = nullptr;
+    const int rc = sqlite3_prepare_v2(
+        db_.get(), "PRAGMA table_info(vault_items);", -1, &raw, nullptr);
+    if (rc != SQLITE_OK) {
+        return make_storage_error("ensure_safe_tree_columns: pragma", db_.get());
+    }
+    StmtHandle stmt(raw);
+    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+        const unsigned char* name = sqlite3_column_text(stmt.get(), 1);
+        if (name == nullptr) continue;
+        const std::string column(reinterpret_cast<const char*>(name));
+        if (column == "parent_id") has_parent = true;
+        if (column == "sort_order") has_sort = true;
+    }
+    if (!has_parent) {
+        core::Error err = exec_sql(
+            "ALTER TABLE vault_items ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;");
+        if (!err.ok()) return err;
+    }
+    if (!has_sort) {
+        core::Error err = exec_sql(
+            "ALTER TABLE vault_items ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;");
+        if (!err.ok()) return err;
+    }
+    return exec_sql(
+        "CREATE INDEX IF NOT EXISTS idx_vault_items_parent_sort "
+        "ON vault_items(parent_id, sort_order);");
 }
 
 core::Error StorageEngine::init_schema() {
@@ -280,8 +317,13 @@ core::Error StorageEngine::init_schema() {
     if (parsed >= 3) {
         err = create_v3_item_tables();
         if (!err.ok()) return err;
-        schema_version_ = 3;
-        return core::Error{};
+        err = ensure_safe_tree_columns();
+        if (!err.ok()) return err;
+        if (parsed >= 4) {
+            schema_version_ = 4;
+            return core::Error{};
+        }
+        return write_schema_version(4);
     }
 
     if (parsed == 2) {
@@ -310,7 +352,9 @@ core::Error StorageEngine::init_schema() {
 
     err = create_v3_item_tables();
     if (!err.ok()) return err;
-    return write_schema_version(3);
+    err = ensure_safe_tree_columns();
+    if (!err.ok()) return err;
+    return write_schema_version(4);
 }
 
 core::ByteVec StorageEngine::read_blob_column(sqlite3_stmt* stmt, int col) {
@@ -337,6 +381,8 @@ core::PasswordEntry StorageEngine::read_v3_row(sqlite3_stmt* stmt) {
     e.tag = read_blob_column(stmt, 5);
     e.created_at = sqlite3_column_int64(stmt, 6);
     e.updated_at = sqlite3_column_int64(stmt, 7);
+    e.parent_id = sqlite3_column_int64(stmt, 8);
+    e.sort_order = static_cast<int32_t>(sqlite3_column_int(stmt, 9));
     (void)core::try_decode_item_payload(e, e.payload);
     return e;
 }
@@ -431,8 +477,8 @@ core::Result<core::PasswordEntry> StorageEngine::add_entry(
 
     const char* kSql = R"SQL(
         INSERT INTO vault_items
-            (type, title, payload, iv, tag, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?);
+            (type, title, payload, iv, tag, created_at, updated_at, parent_id, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
     )SQL";
 
     sqlite3_stmt* raw_stmt = nullptr;
@@ -453,6 +499,8 @@ core::Result<core::PasswordEntry> StorageEngine::add_entry(
     const int64_t ts = now_seconds();
     sqlite3_bind_int64(stmt.get(), 6, ts);
     sqlite3_bind_int64(stmt.get(), 7, ts);
+    sqlite3_bind_int64(stmt.get(), 8, entry.parent_id);
+    sqlite3_bind_int(stmt.get(), 9, static_cast<int>(entry.sort_order));
 
     rc = sqlite3_step(stmt.get());
     if (rc != SQLITE_DONE) {
@@ -500,7 +548,9 @@ core::Result<core::PasswordEntry> StorageEngine::update_entry(
             payload     = ?,
             iv          = ?,
             tag         = ?,
-            updated_at  = ?
+            updated_at  = ?,
+            parent_id   = ?,
+            sort_order  = ?
         WHERE id = ?;
     )SQL";
 
@@ -520,7 +570,9 @@ core::Result<core::PasswordEntry> StorageEngine::update_entry(
     bind_blob_safe(stmt.get(), 5, entry.tag.data(), static_cast<int>(entry.tag.size()));
     const int64_t ts = now_seconds();
     sqlite3_bind_int64(stmt.get(), 6, ts);
-    sqlite3_bind_int64(stmt.get(), 7, entry.id);
+    sqlite3_bind_int64(stmt.get(), 7, entry.parent_id);
+    sqlite3_bind_int(stmt.get(), 8, static_cast<int>(entry.sort_order));
+    sqlite3_bind_int64(stmt.get(), 9, entry.id);
 
     rc = sqlite3_step(stmt.get());
     if (rc != SQLITE_DONE) {
@@ -579,6 +631,31 @@ core::Error StorageEngine::remove_entry(int64_t id) {
     return core::Error{};
 }
 
+core::Error StorageEngine::set_entry_sort_order(int64_t id, int32_t sort_order) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (db_ == nullptr) {
+        return core::Error(core::ErrorCode::StorageError, "database not opened");
+    }
+    const char* kSql = "UPDATE vault_items SET sort_order = ? WHERE id = ?;";
+    sqlite3_stmt* raw_stmt = nullptr;
+    int rc = sqlite3_prepare_v2(db_.get(), kSql, -1, &raw_stmt, nullptr);
+    if (rc != SQLITE_OK) {
+        return make_storage_error("set_entry_sort_order: prepare", db_.get());
+    }
+    StmtHandle stmt(raw_stmt);
+    sqlite3_bind_int(stmt.get(), 1, static_cast<int>(sort_order));
+    sqlite3_bind_int64(stmt.get(), 2, id);
+    rc = sqlite3_step(stmt.get());
+    if (rc != SQLITE_DONE) {
+        return rc_to_error(rc, "set_entry_sort_order: step", db_.get());
+    }
+    if (sqlite3_changes(db_.get()) == 0) {
+        return core::Error(core::ErrorCode::NotFound,
+                           "set_entry_sort_order: id not found");
+    }
+    return core::Error{};
+}
+
 core::Result<core::PasswordEntry> StorageEngine::get_entry(int64_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (db_ == nullptr) {
@@ -587,7 +664,8 @@ core::Result<core::PasswordEntry> StorageEngine::get_entry(int64_t id) {
     }
 
     const char* kSql = R"SQL(
-        SELECT id, type, title, payload, iv, tag, created_at, updated_at
+        SELECT id, type, title, payload, iv, tag, created_at, updated_at,
+               parent_id, sort_order
         FROM vault_items WHERE id = ?;
     )SQL";
     sqlite3_stmt* raw_stmt = nullptr;
@@ -622,8 +700,8 @@ core::Result<std::vector<core::PasswordEntry>> StorageEngine::search_entries(
     }
 
     std::ostringstream sql;
-    sql << "SELECT id, type, title, payload, iv, tag, created_at, updated_at "
-           "FROM vault_items";
+    sql << "SELECT id, type, title, payload, iv, tag, created_at, updated_at, "
+           "parent_id, sort_order FROM vault_items";
     const bool has_tag_clause = !query.tag_ids.empty();
     if (has_tag_clause) {
         sql << " WHERE id IN (SELECT entry_id FROM entry_tags WHERE tag_id IN (";
@@ -678,7 +756,8 @@ core::Result<std::vector<core::PasswordEntry>> StorageEngine::list_entries() {
     }
 
     const char* kSql = R"SQL(
-        SELECT id, type, title, payload, iv, tag, created_at, updated_at
+        SELECT id, type, title, payload, iv, tag, created_at, updated_at,
+               parent_id, sort_order
         FROM vault_items ORDER BY created_at DESC;
     )SQL";
     sqlite3_stmt* raw_stmt = nullptr;
@@ -1364,7 +1443,9 @@ core::Error StorageEngine::migrate_v2_to_v3(
             iv          BLOB NOT NULL,
             tag         BLOB NOT NULL,
             created_at  INTEGER NOT NULL,
-            updated_at  INTEGER NOT NULL
+            updated_at  INTEGER NOT NULL,
+            parent_id   INTEGER NOT NULL DEFAULT 0,
+            sort_order  INTEGER NOT NULL DEFAULT 0
         );
     )SQL");
     if (!err.ok()) return abort_migrate(err);
@@ -1463,7 +1544,11 @@ core::Error StorageEngine::migrate_v2_to_v3(
     if (!err.ok()) return abort_migrate(err);
     err = exec_sql("CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id);");
     if (!err.ok()) return abort_migrate(err);
-    err = write_schema_version(3);
+    err = exec_sql(
+        "CREATE INDEX IF NOT EXISTS idx_vault_items_parent_sort "
+        "ON vault_items(parent_id, sort_order);");
+    if (!err.ok()) return abort_migrate(err);
+    err = write_schema_version(4);
     if (!err.ok()) return abort_migrate(err);
     err = exec_sql("COMMIT;");
     if (!err.ok()) return abort_migrate(err);

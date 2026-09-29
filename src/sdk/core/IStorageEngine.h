@@ -41,13 +41,18 @@ public:
     /// 按 id 获取单个条目。
     virtual Result<PasswordEntry> get_entry(int64_t id) = 0;
 
+    /// 只更新同级排序。不改 payload、标题或 updated_at。
+    /// 未找到 id 时返回 NotFound。
+    virtual Error set_entry_sort_order(int64_t id, int32_t sort_order) = 0;
+
     /// 按 SearchQuery 条件搜索条目。
     virtual Result<std::vector<PasswordEntry>> search_entries(const SearchQuery& query) = 0;
 
     /// 列出全部条目（按 updated_at 倒序由实现决定）。
     virtual Result<std::vector<PasswordEntry>> list_entries() = 0;
 
-    /// Current schema_version setting (2 = legacy passwords table, 3 = vault_items).
+    /// Current schema_version setting
+    /// (2 = legacy passwords table, 3 = vault_items, 4 = safe-tree columns).
     virtual int schema_version() = 0;
 
     /// Rewrite a v2 `passwords` table into v3 `vault_items`. No-op if already v3.

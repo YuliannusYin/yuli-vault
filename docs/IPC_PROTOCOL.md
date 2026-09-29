@@ -60,10 +60,10 @@ Command IDs are unchanged. Payloads are `VaultItem` / `PasswordEntry`:
 
 ```
 id i64 | type u8 | title | account | username | password | website | note
-| tags | created_at i64 | updated_at i64 | iv | tag
+| tags | created_at i64 | updated_at i64 | iv | tag | parent_id i64 | sort_order i32
 ```
 
-`type` is `VaultItemType` (Login = 1, …). Title/type/tags are what the list shows; secret fields travel in the clear over the pipe after the service decrypts (the pipe is local-only).
+`type` is `VaultItemType` (Login = 1, SecureNote = 2, Notebook = 6, Group = 7, …). Title, type, tags, parent, and order travel in the clear. Secret fields travel in the clear over the pipe after the service decrypts (the pipe is local-only). Protocol version is 3.
 
 | Id | Value |
 | --- | --- |
@@ -73,6 +73,9 @@ id i64 | type u8 | title | account | username | password | website | note
 | GetEntry | 0x0203 |
 | SearchEntries | 0x0204 |
 | ListEntries | 0x0205 |
+| ReorderChildren | 0x0206 |
+
+`ReorderChildren` takes `parent_id` plus the ordered ids of the safe items directly inside that container (`0` is the safe root). The id list must be exactly those children.
 
 Search `fields` accept `title` (alias `entry_name`), `account`, `username`, `website`, `note`. Encrypted login fields are matched after decrypt in ServiceCore.
 

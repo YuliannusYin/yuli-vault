@@ -18,9 +18,11 @@
 // =============================================================================
 #include "ServiceCore.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -31,6 +33,7 @@
 #include "IPasswordGenerator.h"
 #include "IStorageEngine.h"
 #include "ProgramPasswordStore.h"
+#include "SafePlacement.h"
 #include "Types.h"
 
 #include "Commands.h"
@@ -334,6 +337,7 @@ core::ByteVec ServiceCore::handle_request(core::ByteSpan payload,
         case CommandId::GetEntry:                return handle_get_entry(payload);
         case CommandId::SearchEntries:           return handle_search_entries(payload);
         case CommandId::ListEntries:             return handle_list_entries();
+        case CommandId::ReorderChildren:         return handle_reorder_children(payload);
         case CommandId::GeneratePassword:        return handle_generate_password(payload);
         case CommandId::EstimateStrength:        return handle_estimate_strength(payload);
         case CommandId::ListGeneratedRecords:    return handle_list_generated_records();
@@ -706,16 +710,26 @@ core::ByteVec ServiceCore::handle_add_entry(core::ByteSpan payload) {
                               req_result.error().what());
     }
 
-    // 必填字段校验：entry_name / account / password
-    if (req_result->entry.title.empty() ||
-        req_result->entry.account.empty() ||
-        req_result->entry.password.empty()) {
+    core::PasswordEntry plain_entry = req_result->entry;
+    if (plain_entry.title.empty()) {
+        return make_error(core::ErrorCode::InvalidArgument, "title must not be empty");
+    }
+    if (!core::is_safe_tree_item(plain_entry.type) &&
+        (plain_entry.account.empty() || plain_entry.password.empty())) {
         return make_error(core::ErrorCode::InvalidArgument,
                           "title / account / password must not be empty");
     }
+    {
+        core::Error place = validate_item_placement(plain_entry);
+        if (!place.ok()) {
+            return make_error(place.code, place.message);
+        }
+    }
+    if (core::is_safe_tree_item(plain_entry.type)) {
+        plain_entry.sort_order = next_safe_sort_order(plain_entry.parent_id);
+    }
 
     // 保存明文副本用于响应
-    core::PasswordEntry plain_entry = req_result->entry;
 
     // 解析 entry.tags：将 id==0 的新标签按 name 解析为有效 id
     auto resolved_tags = resolve_entry_tags(req_result->entry.tags);
@@ -759,15 +773,35 @@ core::ByteVec ServiceCore::handle_update_entry(core::ByteSpan payload) {
                               req_result.error().what());
     }
 
-    // 必填字段校验：entry_name / account / password
-    if (req_result->entry.title.empty() ||
-        req_result->entry.account.empty() ||
-        req_result->entry.password.empty()) {
+    core::PasswordEntry plain_entry = req_result->entry;
+    if (plain_entry.id == 0) {
+        return make_error(core::ErrorCode::InvalidArgument, "update_entry: id must not be 0");
+    }
+    if (plain_entry.title.empty()) {
+        return make_error(core::ErrorCode::InvalidArgument, "title must not be empty");
+    }
+    if (!core::is_safe_tree_item(plain_entry.type) &&
+        (plain_entry.account.empty() || plain_entry.password.empty())) {
         return make_error(core::ErrorCode::InvalidArgument,
                           "title / account / password must not be empty");
     }
-
-    core::PasswordEntry plain_entry = req_result->entry;
+    {
+        auto existing = storage_->get_entry(plain_entry.id);
+        if (!existing) {
+            return make_error(existing.error().code, existing.error().what());
+        }
+        if (existing->type != plain_entry.type) {
+            return make_error(core::ErrorCode::InvalidArgument, "item type cannot change");
+        }
+        if (plain_entry.parent_id == plain_entry.id) {
+            return make_error(core::ErrorCode::InvalidArgument,
+                              "item cannot be its own parent");
+        }
+        core::Error place = validate_item_placement(plain_entry);
+        if (!place.ok()) {
+            return make_error(place.code, place.message);
+        }
+    }
 
     // 解析新标签（id==0）为有效 id
     auto resolved_tags = resolve_entry_tags(req_result->entry.tags);
@@ -806,11 +840,125 @@ core::ByteVec ServiceCore::handle_remove_entry(core::ByteSpan payload) {
                           std::string("malformed RemoveEntryRequest: ") +
                               req_result.error().what());
     }
-    core::Error err = storage_->remove_entry(req_result->id);
+    core::Error err = remove_item_tree(req_result->id);
     if (!err.ok()) {
         return make_error(err.code, err.what());
     }
     return protocol::serialize(protocol::RemoveEntryResponse{});
+}
+
+core::ByteVec ServiceCore::handle_reorder_children(core::ByteSpan payload) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unlocked_) {
+        return make_error(core::ErrorCode::Unauthorized, "vault is locked");
+    }
+    auto req_result = protocol::deserialize<protocol::ReorderChildrenRequest>(payload);
+    if (!req_result) {
+        return make_error(core::ErrorCode::InvalidArgument,
+                          std::string("malformed ReorderChildrenRequest: ") +
+                              req_result.error().what());
+    }
+
+    auto listed = storage_->list_entries();
+    if (!listed) {
+        return make_error(listed.error().code, listed.error().what());
+    }
+
+    std::vector<int64_t> expected;
+    for (const auto& entry : *listed) {
+        if (entry.parent_id == req_result->parent_id &&
+            core::is_safe_tree_item(entry.type)) {
+            expected.push_back(entry.id);
+        }
+    }
+    std::vector<int64_t> requested = req_result->ordered_ids;
+    std::sort(expected.begin(), expected.end());
+    std::sort(requested.begin(), requested.end());
+    if (expected != requested) {
+        return make_error(core::ErrorCode::InvalidArgument,
+                          "reorder list must match the items in that container");
+    }
+
+    core::Error begin = storage_->begin_transaction();
+    if (!begin.ok()) {
+        return make_error(begin.code, begin.message);
+    }
+    for (size_t i = 0; i < req_result->ordered_ids.size(); ++i) {
+        core::Error err = storage_->set_entry_sort_order(
+            req_result->ordered_ids[i], static_cast<int32_t>(i));
+        if (!err.ok()) {
+            (void)storage_->rollback_transaction();
+            return make_error(err.code, err.message);
+        }
+    }
+    core::Error commit = storage_->commit_transaction();
+    if (!commit.ok()) {
+        (void)storage_->rollback_transaction();
+        return make_error(commit.code, commit.message);
+    }
+    return protocol::serialize(protocol::ReorderChildrenResponse{});
+}
+
+core::Error ServiceCore::validate_item_placement(const core::VaultItem& entry) {
+    std::optional<core::VaultItemType> parent_type;
+    if (entry.parent_id != 0) {
+        auto parent = storage_->get_entry(entry.parent_id);
+        if (!parent) {
+            return core::Error(core::ErrorCode::InvalidArgument, "parent item was not found");
+        }
+        parent_type = parent->type;
+    }
+    return core::validate_safe_placement(entry.type, entry.parent_id, parent_type);
+}
+
+int32_t ServiceCore::next_safe_sort_order(int64_t parent_id) {
+    auto listed = storage_->list_entries();
+    int32_t max_order = -1;
+    if (!listed) {
+        return 0;
+    }
+    for (const auto& entry : *listed) {
+        if (entry.parent_id == parent_id && core::is_safe_tree_item(entry.type) &&
+            entry.sort_order > max_order) {
+            max_order = entry.sort_order;
+        }
+    }
+    return max_order + 1;
+}
+
+core::Error ServiceCore::remove_item_tree(int64_t id) {
+    auto listed = storage_->list_entries();
+    if (!listed) {
+        return listed.error();
+    }
+    bool found = false;
+    for (const auto& entry : *listed) {
+        if (entry.id == id) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return core::Error(core::ErrorCode::NotFound, "remove_entry: id not found");
+    }
+
+    std::vector<int64_t> order;
+    std::function<void(int64_t)> walk = [&](int64_t current) {
+        for (const auto& entry : *listed) {
+            if (entry.parent_id == current) {
+                walk(entry.id);
+            }
+        }
+        order.push_back(current);
+    };
+    walk(id);
+    for (int64_t victim : order) {
+        core::Error err = storage_->remove_entry(victim);
+        if (!err.ok()) {
+            return err;
+        }
+    }
+    return core::Error{};
 }
 
 core::ByteVec ServiceCore::handle_get_entry(core::ByteSpan payload) {

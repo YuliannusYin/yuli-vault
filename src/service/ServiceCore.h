@@ -73,6 +73,7 @@ private:
     core::ByteVec handle_get_entry(core::ByteSpan payload);
     core::ByteVec handle_search_entries(core::ByteSpan payload);
     core::ByteVec handle_list_entries();
+    core::ByteVec handle_reorder_children(core::ByteSpan payload);
     core::ByteVec handle_generate_password(core::ByteSpan payload);
     core::ByteVec handle_estimate_strength(core::ByteSpan payload);
     core::ByteVec handle_list_generated_records();
@@ -112,6 +113,15 @@ private:
     /// Upgrade a copied PwdVault v2 database to payload-encrypted v3 items.
     /// Must run while unlocked (encrypted vaults need the KEK). Caller holds mutex_.
     core::Error migrate_legacy_schema_unlocked();
+
+    /// 调用方持锁。校验 parent_id 是否符合保险柜放置规则。
+    core::Error validate_item_placement(const core::VaultItem& entry);
+
+    /// 调用方持锁。返回该 parent 下安全柜子项的下一个 sort_order。
+    int32_t next_safe_sort_order(int64_t parent_id);
+
+    /// 调用方持锁。删除条目及其安全柜子孙（先子后父）。
+    core::Error remove_item_tree(int64_t id);
 
     /// 加密 GeneratedPasswordRecord.password，填充 iv/tag。
     /// 明文模式下直接返回 record 不做加密。

@@ -33,8 +33,8 @@ inline constexpr uint32_t kMagic = 0x50564456u;
 /// 协议版本号。当前为 1。
 ///   - 未来若引入不兼容变更（如字段重排、新枚举语义），递增此值。
 ///   - 同一版本内向后兼容追加字段，需在 Serializer 中处理缺省值。
-/// Current protocol version. Bumped to 2 when VaultItem gained a type byte.
-inline constexpr uint16_t kProtocolVersion = 2;
+/// Current protocol version. Bumped to 3 when VaultItem gained parent_id and sort_order.
+inline constexpr uint16_t kProtocolVersion = 3;
 
 /// 消息头（固定 16 字节）。
 ///
@@ -120,6 +120,13 @@ struct SearchEntriesRequest {
 
 /// 列出全部条目请求（无负载）。
 struct ListEntriesRequest {};
+
+/// 重排某个容器内的直接子项。`ordered_ids` 必须正好是该 parent 下的安全柜子项。
+/// parent_id 为 0 表示保险柜根。
+struct ReorderChildrenRequest {
+    int64_t parent_id = 0;
+    std::vector<int64_t> ordered_ids;
+};
 
 /// 生成密码请求。
 struct GeneratePasswordRequest {
@@ -267,6 +274,9 @@ struct SearchEntriesResponse {
 struct ListEntriesResponse {
     std::vector<core::PasswordEntry> entries;
 };
+
+/// 重排子项响应（无负载）。
+struct ReorderChildrenResponse {};
 
 /// 生成密码响应。
 struct GeneratePasswordResponse {

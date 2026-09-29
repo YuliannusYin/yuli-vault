@@ -94,6 +94,8 @@ public:
     core::Result<protocol::GetEntryResponse> get_entry(int64_t id);
     core::Result<protocol::SearchEntriesResponse> search_entries(const core::SearchQuery& query);
     core::Result<protocol::ListEntriesResponse> list_entries();
+    core::Result<protocol::ReorderChildrenResponse> reorder_children(
+        int64_t parent_id, const std::vector<int64_t>& ordered_ids);
     core::Result<protocol::GeneratePasswordResponse> generate_password(const core::PasswordGeneratorOptions& options);
     core::Result<protocol::EstimateStrengthResponse> estimate_strength(const std::string& password);
 
@@ -138,6 +140,8 @@ public:
     QFuture<core::Result<protocol::GetEntryResponse>> get_entry_async(int64_t id);
     QFuture<core::Result<protocol::SearchEntriesResponse>> search_entries_async(const core::SearchQuery& query);
     QFuture<core::Result<protocol::ListEntriesResponse>> list_entries_async();
+    QFuture<core::Result<protocol::ReorderChildrenResponse>> reorder_children_async(
+        int64_t parent_id, const std::vector<int64_t>& ordered_ids);
     QFuture<core::Result<protocol::GeneratePasswordResponse>> generate_password_async(const core::PasswordGeneratorOptions& options);
     QFuture<core::Result<protocol::EstimateStrengthResponse>> estimate_strength_async(const std::string& password);
 

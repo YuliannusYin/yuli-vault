@@ -25,6 +25,10 @@ inline QString vault_item_type_label(core::VaultItemType type) {
             return QCoreApplication::translate("VaultItemType", "Identity");
         case core::VaultItemType::Custom:
             return QCoreApplication::translate("VaultItemType", "Custom");
+        case core::VaultItemType::Notebook:
+            return QCoreApplication::translate("VaultItemType", "Notebook");
+        case core::VaultItemType::Group:
+            return QCoreApplication::translate("VaultItemType", "Group");
     }
     return QCoreApplication::translate("VaultItemType", "Unknown");
 }

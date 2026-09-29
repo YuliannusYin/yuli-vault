@@ -185,7 +185,7 @@ TEST(SchemaV2MigrationTest, PlaintextV2BecomesVaultItems) {
         return yuli::vault::core::Result<yuli::vault::core::VaultItem>::Ok(std::move(row));
     });
     ASSERT_TRUE(err.ok()) << err.what();
-    EXPECT_EQ(engine.schema_version(), 3);
+    EXPECT_EQ(engine.schema_version(), 4);
 
     auto listed = engine.list_entries();
     ASSERT_TRUE(listed.ok()) << listed.error().what();
@@ -257,7 +257,7 @@ TEST(SchemaV2MigrationTest, EncryptedV2RewrapsOnUnlock) {
 
     core_ptr.reset();
     storage::StorageEngine verify(db_path);
-    EXPECT_EQ(verify.schema_version(), 3);
+    EXPECT_EQ(verify.schema_version(), 4);
 
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);

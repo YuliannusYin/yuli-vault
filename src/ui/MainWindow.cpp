@@ -16,6 +16,7 @@
 #include "views/InputView.h"
 #include "views/UnlockView.h"
 #include "views/PasswordBookView.h"
+#include "views/SafeView.h"
 #include "views/SettingsView.h"
 
 #include <QApplication>
@@ -90,6 +91,7 @@ constexpr int kSidebarBook = 0;
 constexpr int kSidebarInput = 1;
 constexpr int kSidebarGenerator = 2;
 constexpr int kSidebarSettings = 3;
+constexpr int kSidebarSafe = 4;
 
 /// 创建带左侧高亮指示条的导航按钮。
 /// 图标由 MainWindow::refresh_nav_icons() 统一着色Settings，此处不设图标。
@@ -167,16 +169,18 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
 
     setCentralWidget(central);
 
-    // 创建 4 个功能视图并加入 stacked widget
+    // 功能视图。Safe 的 stack 下标是 4，和侧边栏按钮 id 一致。
     book_view_ = new PasswordBookView(client_, this);
     input_view_ = new InputView(client_, this);
     generator_view_ = new GeneratorView(client_, this);
     settings_view_ = new SettingsView(client_, this);
+    safe_view_ = new SafeView(client_, this);
 
     content_stack_->addWidget(book_view_);        // index 0
     content_stack_->addWidget(input_view_);       // index 1
     content_stack_->addWidget(generator_view_);   // index 2
     content_stack_->addWidget(settings_view_);    // index 3
+    content_stack_->addWidget(safe_view_);        // index 4
 
     // 默认选MediumVault
     nav_book_btn_->setChecked(true);
@@ -198,6 +202,13 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
             this, [this](int64_t) { /* 预留 */ });
     connect(book_view_, &PasswordBookView::entry_count_changed,
             this, &MainWindow::on_entry_count_changed);
+    connect(safe_view_, &SafeView::page_count_changed, this, [this](int count) {
+        if (content_stack_ != nullptr &&
+            content_stack_->currentIndex() == kSidebarSafe &&
+            topbar_count_badge_ != nullptr) {
+            topbar_count_badge_->setText(tr("%1 items").arg(count));
+        }
+    });
     connect(book_view_, &PasswordBookView::entry_add_requested,
             this, &MainWindow::on_entry_add_requested);
     connect(settings_view_, &SettingsView::generate_requested,
@@ -247,6 +258,10 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
     auto* sc_4 = new QShortcut(QKeySequence(QStringLiteral("Ctrl+4")), this);
     connect(sc_4, &QShortcut::activated, this, [this] {
         if (nav_settings_btn_) nav_settings_btn_->click();
+    });
+    auto* sc_5 = new QShortcut(QKeySequence(QStringLiteral("Ctrl+5")), this);
+    connect(sc_5, &QShortcut::activated, this, [this] {
+        if (nav_safe_btn_) nav_safe_btn_->click();
     });
 
 #if defined(Q_OS_WIN)
@@ -520,6 +535,8 @@ void MainWindow::build_sidebar(QWidget* parent) {
 
     nav_book_btn_ = make_nav_button(
         tr("Vault"), tr("Vault (Ctrl+1)"), nav_frame);
+    nav_safe_btn_ = make_nav_button(
+        tr("Safe"), tr("Safe (Ctrl+5)"), nav_frame);
     nav_input_btn_ = make_nav_button(
         tr("New Item"), tr("New Item (Ctrl+2)"), nav_frame);
     nav_generator_btn_ = make_nav_button(
@@ -528,11 +545,13 @@ void MainWindow::build_sidebar(QWidget* parent) {
         tr("Settings"), tr("Settings (Ctrl+4)"), nav_frame);
 
     nav_group_->addButton(nav_book_btn_, kSidebarBook);
+    nav_group_->addButton(nav_safe_btn_, kSidebarSafe);
     nav_group_->addButton(nav_input_btn_, kSidebarInput);
     nav_group_->addButton(nav_generator_btn_, kSidebarGenerator);
     nav_group_->addButton(nav_settings_btn_, kSidebarSettings);
 
     nav_layout->addWidget(nav_book_btn_);
+    nav_layout->addWidget(nav_safe_btn_);
     nav_layout->addWidget(nav_input_btn_);
     nav_layout->addWidget(nav_generator_btn_);
     nav_layout->addWidget(nav_settings_btn_);
@@ -659,6 +678,11 @@ void MainWindow::update_topbar_for_view(int row) {
             topbar_subtitle_->setText(QString());
             topbar_count_badge_->show();
             break;
+        case kSidebarSafe:
+            set_topbar_title(tr("Safe"));
+            topbar_subtitle_->setText(tr("Documents and notebooks"));
+            topbar_count_badge_->show();
+            break;
         case kSidebarInput:
             set_topbar_title(tr("New Item"));
             topbar_subtitle_->setText(tr("Create a login item"));
@@ -723,6 +747,7 @@ void MainWindow::attempt_reconnect() {
                 show_unlock();
             } else {
                 if (book_view_) book_view_->refresh();
+                if (safe_view_) safe_view_->refresh();
                 if (settings_view_) settings_view_->refresh_status();
                 QMessageBox::information(this, tr("Reconnect"),
                     tr("Reconnected to the service."));
@@ -742,6 +767,7 @@ void MainWindow::refresh_nav_icons() {
     struct Nav { QPushButton* btn; const char* svg; };
     const Nav navs[] = {
         { nav_book_btn_,      ":/icons/key-round.svg" },
+        { nav_safe_btn_,      ":/icons/folder-open.svg" },
         { nav_input_btn_,     ":/icons/file-plus-2.svg" },
         { nav_generator_btn_, ":/icons/wand-2.svg" },
         { nav_settings_btn_,  ":/icons/settings.svg" },
@@ -802,6 +828,7 @@ void MainWindow::start_initial_flow() {
     if (!client_) {
         // 无 client，直接尝试Refresh
         if (book_view_) book_view_->refresh();
+        if (safe_view_) safe_view_->refresh();
         if (settings_view_) settings_view_->refresh_status();
         starting_up_ = false;
         return;
@@ -818,6 +845,7 @@ void MainWindow::start_initial_flow() {
                 show_unlock();
             } else {
                 if (book_view_) book_view_->refresh();
+                if (safe_view_) safe_view_->refresh();
                 if (settings_view_) settings_view_->refresh_status();
             }
         } else {
@@ -825,6 +853,7 @@ void MainWindow::start_initial_flow() {
             qWarning() << "[Yuli Vault][MainWindow] get_vault_status failed:"
                        << QString::fromStdString(result.error().what());
             if (book_view_) book_view_->refresh();
+            if (safe_view_) safe_view_->refresh();
             if (settings_view_) settings_view_->refresh_status();
         }
         watcher->deleteLater();
@@ -859,6 +888,7 @@ void MainWindow::on_unlock_succeeded() {
         unlock_view_ = nullptr;
     }
     if (book_view_) book_view_->refresh();
+    if (safe_view_) safe_view_->refresh();
     if (settings_view_) settings_view_->refresh_status();
     show();
     raise();
@@ -877,6 +907,7 @@ void MainWindow::on_unlock_rejected() {
 }
 
 void MainWindow::on_lock_requested() {
+    if (safe_view_) safe_view_->clear_contents();
     show_unlock();
 }
 
@@ -913,6 +944,10 @@ void MainWindow::on_password_generated(const QString& password) {
 }
 
 void MainWindow::on_entry_count_changed(int count) {
+    if (content_stack_ != nullptr &&
+        content_stack_->currentIndex() != kSidebarBook) {
+        return;
+    }
     if (topbar_count_badge_) {
         topbar_count_badge_->setText(tr("%1 items").arg(count));
     }
@@ -945,6 +980,9 @@ void MainWindow::switch_to_view(int row) {
         // 切到Vault后将焦点置于列表，方便键盘上下方向键浏览条目。
         book_view_->focus_list();
     }
+    if (row == kSidebarSafe && safe_view_) {
+        safe_view_->refresh();
+    }
     if (row == kSidebarSettings && settings_view_) {
         settings_view_->refresh_status();
     }
@@ -962,6 +1000,9 @@ void MainWindow::on_nav_clicked(int row) {
         book_view_->refresh();
         // 切到Vault后将焦点置于列表，方便键盘上下方向键浏览条目。
         book_view_->focus_list();
+    }
+    if (row == kSidebarSafe && safe_view_) {
+        safe_view_->refresh();
     }
     if (row == kSidebarSettings && settings_view_) {
         settings_view_->refresh_status();

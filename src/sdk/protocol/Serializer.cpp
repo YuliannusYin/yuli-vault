@@ -31,6 +31,7 @@ public:
     void write_u16(uint16_t v) { write_bytes(&v, sizeof(v)); }
     void write_u32(uint32_t v) { write_bytes(&v, sizeof(v)); }
     void write_u64(uint64_t v) { write_bytes(&v, sizeof(v)); }
+    void write_i32(int32_t v)  { write_bytes(&v, sizeof(v)); }
     void write_i64(int64_t v)  { write_bytes(&v, sizeof(v)); }
     void write_bool(bool v) {
         const uint8_t b = v ? 1u : 0u;
@@ -70,6 +71,7 @@ public:
     bool read_u16(uint16_t& out) { return read_bytes(&out, sizeof(out)); }
     bool read_u32(uint32_t& out) { return read_bytes(&out, sizeof(out)); }
     bool read_u64(uint64_t& out) { return read_bytes(&out, sizeof(out)); }
+    bool read_i32(int32_t& out)  { return read_bytes(&out, sizeof(out)); }
     bool read_i64(int64_t& out)  { return read_bytes(&out, sizeof(out)); }
     bool read_bool(bool& out) {
         uint8_t b = 0;
@@ -149,9 +151,10 @@ bool read_tag_vector(Reader& r, std::vector<core::Tag>& out) {
     return true;
 }
 
-/// VaultItem / PasswordEntry (protocol v2):
+/// VaultItem / PasswordEntry (protocol v3):
 ///   id(i64) + type(u8) + title(string) + account + username + password +
-///   website + note + tags + created_at + updated_at + iv + tag.
+///   website + note + tags + created_at + updated_at + iv + tag +
+///   parent_id(i64) + sort_order(i32).
 void write_password_entry(Writer& w, const core::PasswordEntry& e) {
     w.write_i64(e.id);
     w.write_u8(static_cast<uint8_t>(e.type));
@@ -166,6 +169,8 @@ void write_password_entry(Writer& w, const core::PasswordEntry& e) {
     w.write_i64(e.updated_at);
     w.write_byte_vec(e.iv);
     w.write_byte_vec(e.tag);
+    w.write_i64(e.parent_id);
+    w.write_i32(e.sort_order);
 }
 
 bool read_password_entry(Reader& r, core::PasswordEntry& out) {
@@ -184,6 +189,8 @@ bool read_password_entry(Reader& r, core::PasswordEntry& out) {
     if (!r.read_i64(out.updated_at)) return false;
     if (!r.read_byte_vec(out.iv)) return false;
     if (!r.read_byte_vec(out.tag)) return false;
+    if (!r.read_i64(out.parent_id)) return false;
+    if (!r.read_i32(out.sort_order)) return false;
     return true;
 }
 
@@ -272,6 +279,7 @@ std::string_view command_name(CommandId cmd) noexcept {
         case CommandId::GetEntry:         return "GetEntry";
         case CommandId::SearchEntries:    return "SearchEntries";
         case CommandId::ListEntries:      return "ListEntries";
+        case CommandId::ReorderChildren:  return "ReorderChildren";
         case CommandId::GeneratePassword: return "GeneratePassword";
         case CommandId::EstimateStrength: return "EstimateStrength";
         case CommandId::ListGeneratedRecords:  return "ListGeneratedRecords";
@@ -1085,6 +1093,36 @@ template <> core::Result<GetEntryTagsRequest> deserialize<GetEntryTagsRequest>(c
     Reader r(data); GetEntryTagsRequest v;
     if (!r.read_i64(v.entry_id)) return core::Result<GetEntryTagsRequest>::Err(make_error("deserialize<GetEntryTagsRequest>: malformed"));
     return core::Result<GetEntryTagsRequest>::Ok(v);
+}
+
+template <> core::ByteVec serialize<ReorderChildrenRequest>(const ReorderChildrenRequest& v) {
+    Writer w;
+    w.write_i64(v.parent_id);
+    write_i64_vector(w, v.ordered_ids);
+    return w.take();
+}
+template <> core::Result<ReorderChildrenRequest> deserialize<ReorderChildrenRequest>(core::ByteSpan data) {
+    Reader r(data); ReorderChildrenRequest v;
+    if (!r.read_i64(v.parent_id)) {
+        return core::Result<ReorderChildrenRequest>::Err(
+            make_error("deserialize<ReorderChildrenRequest>: malformed"));
+    }
+    if (!read_i64_vector(r, v.ordered_ids)) {
+        return core::Result<ReorderChildrenRequest>::Err(
+            make_error("deserialize<ReorderChildrenRequest>: malformed"));
+    }
+    return core::Result<ReorderChildrenRequest>::Ok(std::move(v));
+}
+
+template <> core::ByteVec serialize<ReorderChildrenResponse>(const ReorderChildrenResponse&) {
+    return {};
+}
+template <> core::Result<ReorderChildrenResponse> deserialize<ReorderChildrenResponse>(core::ByteSpan data) {
+    if (!data.empty()) {
+        return core::Result<ReorderChildrenResponse>::Err(
+            make_error("deserialize<ReorderChildrenResponse>: expected empty payload"));
+    }
+    return core::Result<ReorderChildrenResponse>::Ok(ReorderChildrenResponse{});
 }
 
 // SetEntryTagsRequest：entry_id(i64) + tag_ids(vec<i64>)

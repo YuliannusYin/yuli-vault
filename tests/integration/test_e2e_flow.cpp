@@ -1381,4 +1381,94 @@ TEST_F(E2EFlowTest, FullUserJourneyPlaintextToEncryptedAndBack) {
     }
 }
 
+TEST_F(E2EFlowTest, SafeTreeNotesNotebooksAndGroups) {
+    auto add = [this](core::VaultItemType type, const std::string& title,
+                      int64_t parent, const std::string& note = "") {
+        core::PasswordEntry entry;
+        entry.type = type;
+        entry.title = title;
+        entry.parent_id = parent;
+        entry.note = note;
+        protocol::AddEntryRequest req;
+        req.entry = entry;
+        return send<protocol::AddEntryRequest, protocol::AddEntryResponse>(
+            protocol::CommandId::AddEntry, req);
+    };
+
+    auto notebook = add(core::VaultItemType::Notebook, "Home", 0);
+    ASSERT_TRUE(notebook.ok()) << notebook.error().what();
+    EXPECT_EQ(notebook.value().entry.sort_order, 0);
+    const int64_t notebook_id = notebook.value().entry.id;
+
+    auto group = add(core::VaultItemType::Group, "Papers", notebook_id);
+    ASSERT_TRUE(group.ok()) << group.error().what();
+    const int64_t group_id = group.value().entry.id;
+
+    auto page = add(core::VaultItemType::SecureNote, "Will", group_id, "# Hello");
+    ASSERT_TRUE(page.ok()) << page.error().what();
+    EXPECT_EQ(page.value().entry.note, "# Hello");
+    const int64_t page_id = page.value().entry.id;
+
+    auto loose = add(core::VaultItemType::SecureNote, "Loose", 0, "body");
+    ASSERT_TRUE(loose.ok()) << loose.error().what();
+    EXPECT_EQ(loose.value().entry.sort_order, 1);
+
+    auto bad_group = add(core::VaultItemType::Group, "Nope", 0);
+    EXPECT_FALSE(bad_group.ok());
+    auto bad_notebook = add(core::VaultItemType::Notebook, "Nested", notebook_id);
+    EXPECT_FALSE(bad_notebook.ok());
+
+    auto moved = loose.value().entry;
+    moved.parent_id = notebook_id;
+    moved.sort_order = 5;
+    protocol::UpdateEntryRequest update_req;
+    update_req.entry = moved;
+    auto updated = send<protocol::UpdateEntryRequest, protocol::UpdateEntryResponse>(
+        protocol::CommandId::UpdateEntry, update_req);
+    ASSERT_TRUE(updated.ok()) << updated.error().what();
+    EXPECT_EQ(updated.value().entry.parent_id, notebook_id);
+
+    auto changed_type = page.value().entry;
+    changed_type.type = core::VaultItemType::Notebook;
+    protocol::UpdateEntryRequest type_req;
+    type_req.entry = changed_type;
+    auto type_updated = send<protocol::UpdateEntryRequest, protocol::UpdateEntryResponse>(
+        protocol::CommandId::UpdateEntry, type_req);
+    EXPECT_FALSE(type_updated.ok());
+
+    protocol::ReorderChildrenRequest order;
+    order.parent_id = notebook_id;
+    order.ordered_ids = {updated.value().entry.id, group_id};
+    auto ordered = send<protocol::ReorderChildrenRequest, protocol::ReorderChildrenResponse>(
+        protocol::CommandId::ReorderChildren, order);
+    ASSERT_TRUE(ordered.ok()) << ordered.error().what();
+
+    enable_program_password();
+    protocol::GetEntryRequest get_req;
+    get_req.id = page_id;
+    auto got = send<protocol::GetEntryRequest, protocol::GetEntryResponse>(
+        protocol::CommandId::GetEntry, get_req);
+    ASSERT_TRUE(got.ok()) << got.error().what();
+    EXPECT_EQ(got.value().entry.title, "Will");
+    EXPECT_EQ(got.value().entry.note, "# Hello");
+    EXPECT_EQ(got.value().entry.parent_id, group_id);
+
+    auto listed = send_empty<protocol::ListEntriesResponse>(protocol::CommandId::ListEntries);
+    ASSERT_TRUE(listed.ok()) << listed.error().what();
+    for (const auto& entry : listed.value().entries) {
+        if (entry.id == updated.value().entry.id) EXPECT_EQ(entry.sort_order, 0);
+        if (entry.id == group_id) EXPECT_EQ(entry.sort_order, 1);
+    }
+
+    protocol::RemoveEntryRequest remove_req;
+    remove_req.id = notebook_id;
+    auto removed = send<protocol::RemoveEntryRequest, protocol::RemoveEntryResponse>(
+        protocol::CommandId::RemoveEntry, remove_req);
+    ASSERT_TRUE(removed.ok()) << removed.error().what();
+
+    auto after = send_empty<protocol::ListEntriesResponse>(protocol::CommandId::ListEntries);
+    ASSERT_TRUE(after.ok()) << after.error().what();
+    EXPECT_TRUE(after.value().entries.empty());
+}
+
 }  // namespace yuli::vault::test

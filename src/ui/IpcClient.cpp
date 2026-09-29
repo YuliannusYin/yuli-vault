@@ -354,6 +354,15 @@ core::Result<protocol::ListEntriesResponse> IpcClient::list_entries() {
         protocol::CommandId::ListEntries, protocol::ListEntriesRequest{});
 }
 
+core::Result<protocol::ReorderChildrenResponse> IpcClient::reorder_children(
+    int64_t parent_id, const std::vector<int64_t>& ordered_ids) {
+    protocol::ReorderChildrenRequest req;
+    req.parent_id = parent_id;
+    req.ordered_ids = ordered_ids;
+    return send_request<protocol::ReorderChildrenRequest, protocol::ReorderChildrenResponse>(
+        protocol::CommandId::ReorderChildren, req);
+}
+
 core::Result<protocol::GeneratePasswordResponse> IpcClient::generate_password(const core::PasswordGeneratorOptions& options) {
     protocol::GeneratePasswordRequest req;
     req.options = options;
@@ -546,6 +555,15 @@ QFuture<core::Result<protocol::SearchEntriesResponse>> IpcClient::search_entries
 QFuture<core::Result<protocol::ListEntriesResponse>> IpcClient::list_entries_async() {
     return send_request_async<protocol::ListEntriesRequest, protocol::ListEntriesResponse>(
         protocol::CommandId::ListEntries, protocol::ListEntriesRequest{});
+}
+
+QFuture<core::Result<protocol::ReorderChildrenResponse>> IpcClient::reorder_children_async(
+    int64_t parent_id, const std::vector<int64_t>& ordered_ids) {
+    protocol::ReorderChildrenRequest req;
+    req.parent_id = parent_id;
+    req.ordered_ids = ordered_ids;
+    return send_request_async<protocol::ReorderChildrenRequest, protocol::ReorderChildrenResponse>(
+        protocol::CommandId::ReorderChildren, req);
 }
 
 QFuture<core::Result<protocol::GeneratePasswordResponse>> IpcClient::generate_password_async(const core::PasswordGeneratorOptions& options) {

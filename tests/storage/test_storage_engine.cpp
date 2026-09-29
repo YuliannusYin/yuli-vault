@@ -10,13 +10,17 @@
 // =============================================================================
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include <sqlite3.h>
+
 #include "InMemoryStorageEngine.h"
+#include "SafePlacement.h"
 #include "StorageEngine.h"
 #include "Types.h"
 #include "VaultPayload.h"
@@ -660,18 +664,125 @@ TEST(StorageEngineSqliteTest, SettingsKvSqliteRoundTrip) {
     EXPECT_TRUE(v3->empty());
 }
 
-TEST(StorageEngineSqliteTest, SchemaVersionIs3OnFreshDatabase) {
+TEST(StorageEngineSqliteTest, SchemaVersionIs4OnFreshDatabase) {
     yuli::vault::storage::StorageEngine engine(std::filesystem::path{":memory:"});
-    EXPECT_EQ(engine.schema_version(), 3);
+    EXPECT_EQ(engine.schema_version(), 4);
 }
 
-TEST(InMemoryStorageEngineTest, SchemaVersionIs3AndMigrateIsNoop) {
+TEST(InMemoryStorageEngineTest, SchemaVersionIs4AndMigrateIsNoop) {
     yuli::vault::storage::InMemoryStorageEngine engine;
-    EXPECT_EQ(engine.schema_version(), 3);
+    EXPECT_EQ(engine.schema_version(), 4);
     auto err = engine.migrate_v2_to_v3([](yuli::vault::core::VaultItem row) {
         return yuli::vault::core::Result<yuli::vault::core::VaultItem>::Ok(std::move(row));
     });
     EXPECT_TRUE(err.ok()) << err.what();
+}
+
+TEST(InMemoryStorageEngineTest, SafeTreeFieldsRoundTrip) {
+    yuli::vault::storage::InMemoryStorageEngine engine;
+    auto entry = make_entry("notes.local", "page");
+    entry.type = yuli::vault::core::VaultItemType::SecureNote;
+    entry.parent_id = 4;
+    entry.sort_order = 2;
+    auto added = engine.add_entry(entry);
+    ASSERT_TRUE(added.ok()) << added.error().what();
+    EXPECT_EQ(added.value().parent_id, 4);
+    EXPECT_EQ(added.value().sort_order, 2);
+
+    auto err = engine.set_entry_sort_order(added.value().id, 9);
+    ASSERT_TRUE(err.ok()) << err.what();
+    auto got = engine.get_entry(added.value().id);
+    ASSERT_TRUE(got.ok()) << got.error().what();
+    EXPECT_EQ(got.value().parent_id, 4);
+    EXPECT_EQ(got.value().sort_order, 9);
+    EXPECT_EQ(got.value().updated_at, added.value().updated_at);
+}
+
+TEST(StorageEngineSqliteTest, SafeTreeFieldsRoundTrip) {
+    yuli::vault::storage::StorageEngine engine(std::filesystem::path{":memory:"});
+    auto entry = make_entry("notes.local", "page");
+    entry.type = yuli::vault::core::VaultItemType::Notebook;
+    entry.parent_id = 0;
+    entry.sort_order = 3;
+    auto added = engine.add_entry(entry);
+    ASSERT_TRUE(added.ok()) << added.error().what();
+    EXPECT_EQ(added.value().sort_order, 3);
+
+    added.value().sort_order = 1;
+    auto updated = engine.update_entry(added.value());
+    ASSERT_TRUE(updated.ok()) << updated.error().what();
+    EXPECT_EQ(updated.value().sort_order, 1);
+
+    auto err = engine.set_entry_sort_order(updated.value().id, 6);
+    ASSERT_TRUE(err.ok()) << err.what();
+    auto got = engine.get_entry(updated.value().id);
+    ASSERT_TRUE(got.ok()) << got.error().what();
+    EXPECT_EQ(got.value().type, yuli::vault::core::VaultItemType::Notebook);
+    EXPECT_EQ(got.value().sort_order, 6);
+    EXPECT_EQ(got.value().title, "notes.local");
+}
+
+TEST(StorageEngineSqliteTest, UpgradesSchemaV3WithSafeTreeColumns) {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("yuli-vault-v3-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                       ".db");
+    sqlite3* raw = nullptr;
+    ASSERT_EQ(sqlite3_open(path.string().c_str(), &raw), SQLITE_OK);
+    const char* sql =
+        "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+        "INSERT INTO settings(key, value) VALUES('schema_version', '3');"
+        "CREATE TABLE vault_items ("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " type INTEGER NOT NULL,"
+        " title TEXT NOT NULL,"
+        " payload BLOB NOT NULL,"
+        " iv BLOB NOT NULL,"
+        " tag BLOB NOT NULL,"
+        " created_at INTEGER NOT NULL,"
+        " updated_at INTEGER NOT NULL);"
+        "INSERT INTO vault_items(type, title, payload, iv, tag, created_at, updated_at)"
+        " VALUES(1, 'GitHub', X'00', X'', X'', 1, 1);";
+    char* errmsg = nullptr;
+    const int rc = sqlite3_exec(raw, sql, nullptr, nullptr, &errmsg);
+    ASSERT_EQ(rc, SQLITE_OK) << (errmsg != nullptr ? errmsg : "");
+    sqlite3_free(errmsg);
+    sqlite3_close(raw);
+
+    {
+        yuli::vault::storage::StorageEngine engine(path);
+        EXPECT_EQ(engine.schema_version(), 4);
+        auto listed = engine.list_entries();
+        ASSERT_TRUE(listed.ok()) << listed.error().what();
+        ASSERT_EQ(listed.value().size(), 1u);
+        EXPECT_EQ(listed.value()[0].title, "GitHub");
+        EXPECT_EQ(listed.value()[0].parent_id, 0);
+        EXPECT_EQ(listed.value()[0].sort_order, 0);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+TEST(SafePlacementTest, RootNotebookGroupAndPage) {
+    using yuli::vault::core::VaultItemType;
+    const std::optional<VaultItemType> none;
+    EXPECT_TRUE(yuli::vault::core::validate_safe_placement(
+                    VaultItemType::Notebook, 0, none).ok());
+    EXPECT_FALSE(yuli::vault::core::validate_safe_placement(
+                     VaultItemType::Notebook, 1, VaultItemType::Notebook).ok());
+    EXPECT_TRUE(yuli::vault::core::validate_safe_placement(
+                    VaultItemType::Group, 1, VaultItemType::Notebook).ok());
+    EXPECT_FALSE(yuli::vault::core::validate_safe_placement(
+                     VaultItemType::Group, 0, none).ok());
+    EXPECT_TRUE(yuli::vault::core::validate_safe_placement(
+                    VaultItemType::SecureNote, 0, none).ok());
+    EXPECT_TRUE(yuli::vault::core::validate_safe_placement(
+                    VaultItemType::SecureNote, 2, VaultItemType::Group).ok());
+    EXPECT_FALSE(yuli::vault::core::validate_safe_placement(
+                     VaultItemType::SecureNote, 3, VaultItemType::Login).ok());
+    EXPECT_FALSE(yuli::vault::core::validate_safe_placement(
+                     VaultItemType::Login, 1, VaultItemType::Notebook).ok());
 }
 
 TEST(VaultPayloadTest, EncodeDecodeRoundTrip) {
