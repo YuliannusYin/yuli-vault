@@ -8,6 +8,7 @@
 #include "VaultItemUi.h"
 
 #include <QBrush>
+#include <QColor>
 #include <QCoreApplication>
 #include <QFontMetrics>
 #include <QPainter>
@@ -47,6 +48,23 @@ constexpr int kChipPadV = 1;
 constexpr int kChipRadius = 9;
 /// 头像圆角（直径的一半 = 圆形）。
 constexpr int kAvatarRadius = 20;
+/// 类型徽章前的小圆点直径。
+constexpr int kTypeDotSize = 7;
+/// 圆点与类型文字间距。
+constexpr int kTypeDotGap = 5;
+
+/// v4.0.0：按条目类型返回语义色（登录=蓝、笔记=紫、卡片=琥珀、身份=青、自定义=灰）。
+/// 采用固定 hue，dark/light 下均保持可辨识度。
+QColor type_dot_color(core::VaultItemType type) {
+    switch (type) {
+        case core::VaultItemType::Login:      return QColor(0x3b, 0x8b, 0xff);
+        case core::VaultItemType::SecureNote: return QColor(0xa0, 0x78, 0xff);
+        case core::VaultItemType::Card:       return QColor(0xf5, 0xa6, 0x23);
+        case core::VaultItemType::Identity:   return QColor(0x2b, 0xc4, 0xa8);
+        case core::VaultItemType::Custom:     return QColor(0x8b, 0x95, 0xa8);
+    }
+    return QColor(0x8b, 0x95, 0xa8);
+}
 
 /// 取字符串首字母（大写）作为头像字符，回退 "?"。
 QString avatar_letter(const std::string& text) {
@@ -207,9 +225,11 @@ void PasswordBookDelegate::paint(QPainter* painter,
         int chip_x = avatar_rect.right() + kAvatarGap;
         const int chip_right = option.rect.right() - kPaddingH - kChevronSize - kPaddingH;
 
-        auto draw_chip = [&](const QString& chip_text, bool more_style) {
+        auto draw_chip = [&](const QString& chip_text, bool more_style,
+                             bool with_dot = false, QColor dot_color = QColor()) {
+            const int dot_w = with_dot ? (kTypeDotSize + kTypeDotGap) : 0;
             const int text_w = chip_fm.horizontalAdvance(chip_text);
-            const int chip_w = text_w + kChipPadH * 2;
+            const int chip_w = text_w + kChipPadH * 2 + dot_w;
             if (chip_x + chip_w > chip_right) return false;
             const QRect chip_rect(chip_x, chip_y, chip_w, chip_height);
             QPainterPath chip_path;
@@ -217,14 +237,28 @@ void PasswordBookDelegate::paint(QPainter* painter,
             painter->fillPath(chip_path, pal.chip_bg);
             painter->setPen(QPen(pal.chip_border, 1));
             painter->drawPath(chip_path);
+            int text_left = chip_rect.left() + kChipPadH;
+            if (with_dot) {
+                const int cy = chip_rect.center().y();
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(dot_color);
+                painter->drawEllipse(QRect(chip_rect.left() + kChipPadH,
+                                           cy - kTypeDotSize / 2,
+                                           kTypeDotSize, kTypeDotSize));
+                painter->setBrush(Qt::NoBrush);
+                text_left += kTypeDotSize + kTypeDotGap;
+            }
             painter->setPen(more_style ? pal.chip_more_fg : pal.chip_fg);
-            painter->drawText(chip_rect, Qt::AlignCenter, chip_text);
+            QRect text_rect(text_left, chip_rect.top(),
+                            chip_rect.right() - text_left, chip_rect.height());
+            painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter, chip_text);
             chip_x += chip_w + kChipSpacing;
             return true;
         };
 
         painter->setFont(chip_font);
-        draw_chip(vault_item_type_label(entry.type), false);
+        draw_chip(vault_item_type_label(entry.type), false,
+                  true, type_dot_color(entry.type));
 
         const size_t max_show = 3;
         const size_t show_count = std::min(entry.tags.size(), max_show);

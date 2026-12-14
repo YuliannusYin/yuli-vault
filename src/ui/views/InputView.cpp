@@ -14,6 +14,7 @@
 #include "Toast.h"
 
 #include <QApplication>
+#include <QButtonGroup>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
@@ -120,17 +121,45 @@ void InputView::build_ui() {
     subtitle->setProperty("cssClass", QStringLiteral("muted"));
     card_layout->addWidget(subtitle);
 
+    // ── v4.0.0：条目类型选择器 ──
+    card_layout->addSpacing(18);
+    auto* type_row = new QHBoxLayout();
+    type_row->setSpacing(8);
+    type_group_ = new QButtonGroup(card);
+    type_group_->setExclusive(true);
+    struct TypeBtn { int id; const char* text; };
+    const TypeBtn type_btns[] = {
+        { 1, QT_TR_NOOP("Login") },
+        { 2, QT_TR_NOOP("Secure note") },
+        { 3, QT_TR_NOOP("Card") },
+        { 4, QT_TR_NOOP("Identity") },
+        { 5, QT_TR_NOOP("Custom") },
+    };
+    for (const auto& tb : type_btns) {
+        auto* btn = new QPushButton(tr(tb.text), card);
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setFixedHeight(32);
+        btn->setProperty("cssClass", QStringLiteral("typeChip"));
+        type_group_->addButton(btn, tb.id);
+        type_row->addWidget(btn);
+    }
+    if (auto* first = type_group_->button(1)) first->setChecked(true);
+    card_layout->addLayout(type_row);
+    connect(type_group_, &QButtonGroup::idClicked,
+            this, &InputView::on_type_clicked);
+
     card_layout->addSpacing(24);
 
     // ── *Title（必填） ──
     // 必填红星颜色按Theme动态决定（QSS 选择器对 QLabel 富文本 span 不生效）
     const QString danger_color = Theme::is_dark()
         ? QStringLiteral("#f56363") : QStringLiteral("#dc2626");
-    auto* entry_name_label = new QLabel(
+    title_label_ = new QLabel(
         tr("Title <span style=\"color:%1;\">*</span>").arg(danger_color), card);
-    entry_name_label->setProperty("cssClass", QStringLiteral("fieldLabel"));
-    entry_name_label->setTextFormat(Qt::RichText);
-    card_layout->addWidget(entry_name_label);
+    title_label_->setProperty("cssClass", QStringLiteral("fieldLabel"));
+    title_label_->setTextFormat(Qt::RichText);
+    card_layout->addWidget(title_label_);
     card_layout->addSpacing(6);
     auto* entry_name_field = make_icon_input_field(
         card, QStringLiteral(":/icons/database.svg"), entry_name_edit_);
@@ -139,38 +168,38 @@ void InputView::build_ui() {
 
     card_layout->addSpacing(16);
 
-    // ── Username（可选） ──
-    auto* username_label = new QLabel(tr("Username"), card);
-    username_label->setProperty("cssClass", QStringLiteral("fieldLabel"));
-    card_layout->addWidget(username_label);
+    // ── Username（语义随类型变化） ──
+    username_label_ = new QLabel(tr("Username"), card);
+    username_label_->setProperty("cssClass", QStringLiteral("fieldLabel"));
+    card_layout->addWidget(username_label_);
     card_layout->addSpacing(6);
-    auto* username_field = make_icon_input_field(
+    username_field_ = make_icon_input_field(
         card, QStringLiteral(":/icons/user.svg"), username_edit_);
-    card_layout->addWidget(username_field);
+    card_layout->addWidget(username_field_);
     username_edit_->setPlaceholderText(tr("Display name, e.g. Alice"));
 
     card_layout->addSpacing(16);
 
-    // ── *Account（必填） ──
-    auto* account_label = new QLabel(
+    // ── Account（语义随类型变化，Login 下必填） ──
+    account_label_ = new QLabel(
         tr("Account <span style=\"color:%1;\">*</span>").arg(danger_color), card);
-    account_label->setProperty("cssClass", QStringLiteral("fieldLabel"));
-    account_label->setTextFormat(Qt::RichText);
-    card_layout->addWidget(account_label);
+    account_label_->setProperty("cssClass", QStringLiteral("fieldLabel"));
+    account_label_->setTextFormat(Qt::RichText);
+    card_layout->addWidget(account_label_);
     card_layout->addSpacing(6);
-    auto* account_field = make_icon_input_field(
+    account_field_ = make_icon_input_field(
         card, QStringLiteral(":/icons/at-sign.svg"), account_edit_);
-    card_layout->addWidget(account_field);
+    card_layout->addWidget(account_field_);
     account_edit_->setPlaceholderText(tr("Login ID or email"));
 
     card_layout->addSpacing(16);
 
-    // ── *Password（必填，带Generate + 可见性按钮） ──
-    auto* pwd_label = new QLabel(
+    // ── Password（语义随类型变化，Login 下必填） ──
+    password_label_ = new QLabel(
         tr("Password <span style=\"color:%1;\">*</span>").arg(danger_color), card);
-    pwd_label->setProperty("cssClass", QStringLiteral("fieldLabel"));
-    pwd_label->setTextFormat(Qt::RichText);
-    card_layout->addWidget(pwd_label);
+    password_label_->setProperty("cssClass", QStringLiteral("fieldLabel"));
+    password_label_->setTextFormat(Qt::RichText);
+    card_layout->addWidget(password_label_);
     card_layout->addSpacing(6);
 
     // Generate按钮（小尺寸，融入输入框右侧）
@@ -190,39 +219,40 @@ void InputView::build_ui() {
     visibility_btn_->setFixedSize(36, 40);
     visibility_btn_->setProperty("cssClass", QStringLiteral("inlineBtn"));
 
-    auto* pwd_field = make_icon_input_field(
+    password_field_ = make_icon_input_field(
         card, QStringLiteral(":/icons/key.svg"), password_edit_,
         generate_button_, visibility_btn_);
     password_edit_->setEchoMode(QLineEdit::Password);
     password_edit_->setProperty("cssClass", QStringLiteral("inlineEdit"));
-    card_layout->addWidget(pwd_field);
+    card_layout->addWidget(password_field_);
 
-    // Strong度条
-    auto* strength_row = new QHBoxLayout();
+    // Strong度条（仅密码类字段有意义，非登录类型按类型隐藏）
+    strength_row_widget_ = new QWidget(card);
+    auto* strength_row = new QHBoxLayout(strength_row_widget_);
     strength_row->setContentsMargins(0, 8, 0, 0);
     strength_row->setSpacing(8);
-    strength_bar_ = new QProgressBar(card);
+    strength_bar_ = new QProgressBar(strength_row_widget_);
     strength_bar_->setRange(0, 100);
     strength_bar_->setValue(0);
     strength_bar_->setTextVisible(false);
     strength_bar_->setFixedHeight(4);
     strength_bar_->setProperty("strength", QStringLiteral("weak"));
     strength_row->addWidget(strength_bar_, 1);
-    strength_label_ = new QLabel(tr("Strength: —"), card);
+    strength_label_ = new QLabel(tr("Strength: —"), strength_row_widget_);
     strength_label_->setProperty("cssClass", QStringLiteral("caption"));
     strength_row->addWidget(strength_label_);
-    card_layout->addLayout(strength_row);
+    card_layout->addWidget(strength_row_widget_);
 
     card_layout->addSpacing(16);
 
-    // ── Website（可选） ──
-    auto* website_label = new QLabel(tr("Website"), card);
-    website_label->setProperty("cssClass", QStringLiteral("fieldLabel"));
-    card_layout->addWidget(website_label);
+    // ── Website（语义随类型变化） ──
+    website_label_ = new QLabel(tr("Website"), card);
+    website_label_->setProperty("cssClass", QStringLiteral("fieldLabel"));
+    card_layout->addWidget(website_label_);
     card_layout->addSpacing(6);
-    auto* website_field = make_icon_input_field(
+    website_field_ = make_icon_input_field(
         card, QStringLiteral(":/icons/globe.svg"), website_edit_);
-    card_layout->addWidget(website_field);
+    card_layout->addWidget(website_field_);
     website_edit_->setPlaceholderText(tr("example.com"));
 
     card_layout->addSpacing(16);
@@ -351,7 +381,101 @@ void InputView::build_ui() {
         watcher->setFuture(client_->estimate_strength_async(pwd));
     });
 
+    // 按默认类型（Login）初始化字段语义标签
+    apply_type_layout();
+
     // Tags补全列表改由 showEvent 首次显示时异步加载（避免构造期同步 IPC）
+}
+
+void InputView::set_item_type(int type) {
+    current_type_ = type;
+    if (type_group_) {
+        if (auto* btn = type_group_->button(type)) btn->setChecked(true);
+    }
+    apply_type_layout();
+}
+
+void InputView::on_type_clicked(int id) {
+    current_type_ = id;
+    apply_type_layout();
+}
+
+void InputView::apply_type_layout() {
+    // v4.0.0：后端 5 个字段槽位通用，按类型重映射语义标签/占位符/必填/显隐。
+    // 所有类型共用 title 与 note；其余 4 槽位按类型重命名。
+    const QString star = QStringLiteral(" <span style=\"color:%1;\">*</span>")
+        .arg(Theme::is_dark() ? QStringLiteral("#f56363") : QStringLiteral("#dc2626"));
+
+    struct Layout {
+        const char* title; const char* title_ph;
+        const char* username; const char* username_ph; bool show_username;
+        const char* account; const char* account_ph; bool account_req;
+        const char* password; const char* password_ph; bool password_req; bool show_password;
+        const char* website; const char* website_ph; bool show_website;
+    };
+
+    Layout L{};
+    switch (current_type_) {
+        case 2:  // Secure note
+            L = {QT_TR_NOOP("Title"), "e.g. Recovery codes",
+                 QT_TR_NOOP("Username"), "", false,
+                 QT_TR_NOOP("Account"), "", false,
+                 QT_TR_NOOP("Password"), "", false, false,
+                 QT_TR_NOOP("Website"), "", false};
+            break;
+        case 3:  // Card
+            L = {QT_TR_NOOP("Card name"), "e.g. Visa personal",
+                 QT_TR_NOOP("Cardholder"), "Name on card", true,
+                 QT_TR_NOOP("Card number"), "0000 0000 0000 0000", true,
+                 QT_TR_NOOP("CVV"), "3-4 digits", false, true,
+                 QT_TR_NOOP("Issuing bank"), "Bank name", true};
+            break;
+        case 4:  // Identity
+            L = {QT_TR_NOOP("Full name"), "e.g. Alice Chen",
+                 QT_TR_NOOP("ID number"), "Document number", true,
+                 QT_TR_NOOP("ID type"), "e.g. Passport", true,
+                 QT_TR_NOOP("Password"), "", false, false,
+                 QT_TR_NOOP("Email"), "name@example.com", true};
+            break;
+        case 5:  // Custom
+            L = {QT_TR_NOOP("Title"), "Custom item",
+                 QT_TR_NOOP("Field 1"), "Custom value", true,
+                 QT_TR_NOOP("Field 2"), "Custom value", true,
+                 QT_TR_NOOP("Field 3"), "Custom value", false, true,
+                 QT_TR_NOOP("Field 4"), "Custom value", true};
+            break;
+        case 1:  // Login
+        default:
+            L = {QT_TR_NOOP("Title"), "e.g. GitHub, work email",
+                 QT_TR_NOOP("Username"), "Display name, e.g. Alice", true,
+                 QT_TR_NOOP("Account"), "Login ID or email", true,
+                 QT_TR_NOOP("Password"), "Login password", true, true,
+                 QT_TR_NOOP("Website"), "example.com", true};
+            break;
+    }
+
+    auto apply = [&](QLabel* label, const char* text, bool required) {
+        if (!label) return;
+        label->setText(tr(text) + (required ? star : QString()));
+        label->setTextFormat(Qt::RichText);
+    };
+
+    apply(title_label_, L.title, true);
+    apply(username_label_, L.username, false);
+    apply(account_label_, L.account, L.account_req);
+    apply(password_label_, L.password, L.password_req);
+    apply(website_label_, L.website, false);
+
+    if (username_edit_) username_edit_->setPlaceholderText(tr(L.username_ph));
+    if (account_edit_) account_edit_->setPlaceholderText(tr(L.account_ph));
+    if (password_edit_) password_edit_->setPlaceholderText(tr(L.password_ph));
+    if (website_edit_) website_edit_->setPlaceholderText(tr(L.website_ph));
+
+    if (username_field_) username_field_->setVisible(L.show_username);
+    if (account_field_) account_field_->setVisible(true);
+    if (password_field_) password_field_->setVisible(L.show_password);
+    if (strength_row_widget_) strength_row_widget_->setVisible(L.show_password);
+    if (website_field_) website_field_->setVisible(L.show_website);
 }
 
 void InputView::set_password(const QString& password) {
@@ -456,18 +580,20 @@ void InputView::on_save_clicked() {
     const QString account = account_edit_->text().trimmed();
     const QString password = password_edit_->text();
 
-    // 必填校验：entry_name / account / password
+    // v4.0.0 必填校验按类型：
+    //   title 永远必填；account 除安全笔记外必填；password 仅登录必填。
     if (entry_name.isEmpty()) {
         set_error(tr("Title cannot be empty."));
         entry_name_edit_->setFocus();
         return;
     }
-    if (account.isEmpty()) {
+    const bool need_account = (current_type_ != 2);  // 安全笔记不需要
+    if (need_account && account.isEmpty()) {
         set_error(tr("Account cannot be empty."));
         account_edit_->setFocus();
         return;
     }
-    if (password.isEmpty()) {
+    if (current_type_ == 1 && password.isEmpty()) {
         set_error(tr("Password cannot be empty."));
         password_edit_->setFocus();
         return;
@@ -475,7 +601,7 @@ void InputView::on_save_clicked() {
 
     core::PasswordEntry entry;
     entry.id = 0;
-    entry.type = core::VaultItemType::Login;
+    entry.type = static_cast<core::VaultItemType>(current_type_);
     entry.title = entry_name.toStdString();
     entry.account = account.toStdString();
     entry.username = username_edit_->text().trimmed().toStdString();
@@ -501,7 +627,7 @@ void InputView::on_save_clicked() {
         auto result = watcher->result();
         if (result.ok()) {
             // Task 18.1：用 Toast 替代 QMessageBox::information，非阻塞反馈
-            Toast::show(this, tr("Login saved"));
+            Toast::show(this, tr("Item saved"));
             const int64_t new_id = result.value().entry.id;
             emit entry_added(new_id);
             on_clear_clicked();

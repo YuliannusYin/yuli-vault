@@ -29,9 +29,11 @@
 #include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QString>
@@ -84,12 +86,19 @@ void enable_win11_rounded_corners(HWND hwnd) {
 }  // namespace
 #endif
 
-// 侧边栏条目索引
+// 内容栈索引（保持稳定，勿改）
 namespace {
 constexpr int kSidebarBook = 0;
 constexpr int kSidebarInput = 1;
 constexpr int kSidebarGenerator = 2;
 constexpr int kSidebarSettings = 3;
+
+// 分类筛选 id（QButtonGroup）
+constexpr int kCategoryAll = 0;
+constexpr int kCategoryLogin = 1;
+constexpr int kCategoryNote = 2;
+constexpr int kCategoryCard = 3;
+constexpr int kCategoryIdentity = 4;
 
 /// 创建带左侧高亮指示条的导航按钮。
 /// 图标由 MainWindow::refresh_nav_icons() 统一着色Settings，此处不设图标。
@@ -127,11 +136,10 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
     // Aero Snap（通过 nativeEvent Medium的 WM_NCHITTEST 实现）和右键菜单。
     setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
     setWindowTitle(tr("Yuli Vault"));
-    // 固定默认尺寸 1200x800。「固定大小」通过 WM_NCHITTEST 阻止边缘调整实现，
-    // 而非 setFixedSize / setMaximumSize —— 后两者会一并Disable Aero Snap 最大化。
-    // 这样：① 不能拖边缘调整大小 ② 拖顶栏到屏幕顶部仍可 Aero Snap 最大化。
-    setMinimumSize(1200, 800);
-    resize(1200, 800);
+    // v4.0.0：标准可缩放窗口。保留无边框自绘顶栏，但允许拖动四边/四角调整大小；
+    // 最小尺寸保证内容区不被挤压。拖顶栏到屏幕顶部仍可 Aero Snap 最大化。
+    setMinimumSize(1040, 680);
+    resize(1280, 820);
 
     // Medium央区：左侧 sidebar + 右侧 (顶栏 + 内容区)
     auto* central = new QWidget(this);
@@ -143,7 +151,7 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
     auto* sidebar_frame = new QFrame(central);
     sidebar_frame->setObjectName(QStringLiteral("sidebarFrame"));
     sidebar_frame->setProperty("cssClass", QStringLiteral("sidebar"));
-    sidebar_frame->setFixedWidth(232);
+    sidebar_frame->setFixedWidth(216);
     auto* sidebar_layout = new QVBoxLayout(sidebar_frame);
     sidebar_layout->setContentsMargins(0, 0, 0, 0);
     sidebar_layout->setSpacing(0);
@@ -200,6 +208,8 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
             this, &MainWindow::on_entry_count_changed);
     connect(book_view_, &PasswordBookView::entry_add_requested,
             this, &MainWindow::on_entry_add_requested);
+    connect(book_view_, &PasswordBookView::tags_loaded,
+            this, &MainWindow::on_tags_loaded);
     connect(settings_view_, &SettingsView::generate_requested,
             this, &MainWindow::on_generate_requested_from_history);
 
@@ -231,14 +241,15 @@ MainWindow::MainWindow(IpcClient* client, QWidget* parent)
     connect(sc_g, &QShortcut::activated, this, [this] {
         if (nav_generator_btn_) nav_generator_btn_->click();
     });
-    // Ctrl+1..4 → 切换到对应侧边栏视图（click 触发 on_nav_clicked，已含按钮选Medium态切换）
+    // Ctrl+1..3 → 切换到对应侧边栏视图（click 触发 on_nav_clicked）。
+    // Ctrl+2 新建条目，Ctrl+4 也保留为设置（兼容旧肌肉记忆）。
     auto* sc_1 = new QShortcut(QKeySequence(QStringLiteral("Ctrl+1")), this);
     connect(sc_1, &QShortcut::activated, this, [this] {
         if (nav_book_btn_) nav_book_btn_->click();
     });
     auto* sc_2 = new QShortcut(QKeySequence(QStringLiteral("Ctrl+2")), this);
     connect(sc_2, &QShortcut::activated, this, [this] {
-        if (nav_input_btn_) nav_input_btn_->click();
+        on_entry_add_requested();
     });
     auto* sc_3 = new QShortcut(QKeySequence(QStringLiteral("Ctrl+3")), this);
     connect(sc_3, &QShortcut::activated, this, [this] {
@@ -323,49 +334,62 @@ bool MainWindow::nativeEvent(const QByteArray& eventType, void* message,
     if (eventType == "windows_generic_MSG" && message) {
         MSG* msg = static_cast<MSG*>(message);
 
-        // 处理 WM_NCHITTEST：让窗口顶部 56 DIP 区域（顶栏空白处 + 侧边栏
-        // 品牌区）返回 HTCAPTION，系统会把它当作标题栏 —— 这样拖动可移动
-        // 窗口，且自动支持 Aero Snap（拖到屏幕边缘排列）和任务栏右键菜单。
-        // 边缘不返回 HTLEFT/HTRIGHT/HTTOP/HTBOTTOM 等，因此不能拖边调整大小。
+        // 处理 WM_NCHITTEST：
+        //   - 顶部 56 DIP（侧边栏品牌区 + 顶栏空白处）→ HTCAPTION 用于拖动/Aero Snap
+        //   - 四边 8px / 四角 → HTLEFT/HTRIGHT/HTTOP/HTBOTTOM/HT*CORNER 用于缩放
+        //   - 最大化时禁用边缘缩放（Windows 自动处理）。
         if (msg->message == WM_NCHITTEST) {
             const LONG x = GET_X_LPARAM(msg->lParam);
             const LONG y = GET_Y_LPARAM(msg->lParam);
 
-            // 使用 Win32 ScreenToClient 获取窗口客户区坐标（物理像素），比 Qt 的
-            // mapFromGlobal 更可靠：后者依赖 Qt 内部缓存的窗口几何信息，在窗口
-            // 状态切换（最大化/还原/Aero Snap）期间可能返回过时坐标，导致命Medium测试
-            // 偶尔返回 HTCLIENT 而非 HTCAPTION，使拖拽无法启动。
             POINT pt{ x, y };
             if (msg->hwnd && ::ScreenToClient(msg->hwnd, &pt)) {
                 const qreal dpr = devicePixelRatioF();
                 if (dpr > 0) {
-                    // 转换为设备无关像素（DIP），与 Qt widget 坐标一致
                     const qreal dip_x = pt.x / dpr;
                     const qreal dip_y = pt.y / dpr;
+                    const qreal w = width();
+                    const qreal h = height();
 
-                    // 标题栏区域 = 窗口顶部 56 DIP（顶栏与侧边栏品牌区等高）
-                    if (dip_y >= 0 && dip_y < 56) {
-                        if (dip_x < 232) {
-                            // 侧边栏品牌区域：无按钮，始终可拖拽
+                    // v4.0.0：边缘缩放命中区（8 DIP）。最大化时不返回缩放命中，
+                    // 避免与系统最大化布局冲突。
+                    constexpr qreal kResize = 8.0;
+                    if (!isMaximized()) {
+                        const bool left   = dip_x < kResize;
+                        const bool right  = dip_x > w - kResize;
+                        const bool top    = dip_y < kResize;
+                        const bool bottom = dip_y > h - kResize;
+                        if (left && top)        { *result = HTTOPLEFT;     return true; }
+                        if (right && top)       { *result = HTTOPRIGHT;    return true; }
+                        if (left && bottom)     { *result = HTBOTTOMLEFT;  return true; }
+                        if (right && bottom)    { *result = HTBOTTOMRIGHT; return true; }
+                        if (left)               { *result = HTLEFT;        return true; }
+                        if (right)              { *result = HTRIGHT;       return true; }
+                        if (bottom)             { *result = HTBOTTOM;      return true; }
+                    }
+
+                    // 顶部 56 DIP 标题栏拖动区（侧边栏品牌区 216px + 顶栏空白处）
+                    if (dip_y >= 0 && dip_y < 56 && !isMaximized()) {
+                        if (dip_x < 216) {
                             *result = HTCAPTION;
                             return true;
                         }
-                        // 顶栏区域：检查鼠标下方是否为按钮（QPushButton），
-                        // 是则交给 Qt 处理点击；否则视为标题栏。
                         if (topbar_frame_) {
                             const QPoint topbar_local(
-                                static_cast<int>(dip_x - 232),
+                                static_cast<int>(dip_x - 216),
                                 static_cast<int>(dip_y));
                             QWidget* hit = topbar_frame_->childAt(topbar_local);
-                            bool on_button = false;
+                            bool on_control = false;
                             while (hit && hit != topbar_frame_) {
-                                if (qobject_cast<QPushButton*>(hit)) {
-                                    on_button = true;
+                                // 按钮、搜索框等交互控件不参与窗口拖动
+                                if (qobject_cast<QPushButton*>(hit) ||
+                                    qobject_cast<QLineEdit*>(hit)) {
+                                    on_control = true;
                                     break;
                                 }
                                 hit = hit->parentWidget();
                             }
-                            if (!on_button) {
+                            if (!on_control) {
                                 *result = HTCAPTION;
                                 return true;
                             }
@@ -373,7 +397,7 @@ bool MainWindow::nativeEvent(const QByteArray& eventType, void* message,
                     }
                 }
             }
-            // 其他区域（含顶栏按钮）：交给 Qt 默认处理（视为 client area）
+            // 其他区域：交给 Qt 默认处理（视为 client area）
             return false;
         }
 
@@ -480,6 +504,15 @@ void MainWindow::on_tray_quit() {
 // 子组件构建
 // ---------------------------------------------------------------------------
 
+namespace {
+/// 创建侧边栏分区标题（分类 / 标签）。
+QLabel* make_section_label(const QString& text, QWidget* parent) {
+    auto* label = new QLabel(text, parent);
+    label->setProperty("cssClass", QStringLiteral("sideSection"));
+    return label;
+}
+}  // namespace
+
 void MainWindow::build_sidebar(QWidget* parent) {
     auto* layout = qobject_cast<QVBoxLayout*>(parent->layout());
     if (!layout) {
@@ -488,78 +521,76 @@ void MainWindow::build_sidebar(QWidget* parent) {
         layout->setSpacing(0);
     }
 
-    // 品牌块
+    // ── 品牌块 ──
     auto* brand_frame = new QFrame(parent);
     brand_frame->setFixedHeight(56);
     auto* brand_layout = new QHBoxLayout(brand_frame);
-    // 左 26 / 上 16：logo + name 稍往右下偏移，与顶栏标题对齐更协调
-    brand_layout->setContentsMargins(26, 16, 18, 0);
+    brand_layout->setContentsMargins(20, 14, 16, 0);
     brand_layout->setSpacing(10);
-
     auto* brand_icon = new QLabel(brand_frame);
-    brand_icon->setPixmap(QIcon(QStringLiteral(":/logo.png"))
-                              .pixmap(QSize(28, 28)));
+    brand_icon->setPixmap(QIcon(QStringLiteral(":/logo.png")).pixmap(QSize(28, 28)));
     brand_layout->addWidget(brand_icon);
-
     auto* brand_label = new QLabel(tr("Yuli Vault"), brand_frame);
     brand_label->setProperty("cssClass", QStringLiteral("brand"));
     brand_layout->addWidget(brand_label);
     brand_layout->addStretch(1);
-
     layout->addWidget(brand_frame);
 
-    // 导航
-    auto* nav_frame = new QFrame(parent);
-    nav_frame->setProperty("cssClass", QStringLiteral("navContainer"));
-    auto* nav_layout = new QVBoxLayout(nav_frame);
-    nav_layout->setContentsMargins(12, 12, 12, 12);
-    nav_layout->setSpacing(4);
+    // 滚动容器：视图 + 分类 + 标签（内容多时可滚动）
+    auto* scroll = new QScrollArea(parent);
+    scroll->setProperty("cssClass", QStringLiteral("sideScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* scroll_host = new QWidget(scroll);
+    auto* side_layout = new QVBoxLayout(scroll_host);
+    side_layout->setContentsMargins(12, 10, 12, 10);
+    side_layout->setSpacing(2);
+    scroll->setWidget(scroll_host);
+    layout->addWidget(scroll, 1);
 
+    // ── 1) 视图导航 ──
     nav_group_ = new QButtonGroup(this);
     nav_group_->setExclusive(true);
-
-    nav_book_btn_ = make_nav_button(
-        tr("Vault"), tr("Vault (Ctrl+1)"), nav_frame);
-    nav_input_btn_ = make_nav_button(
-        tr("New Item"), tr("New Item (Ctrl+2)"), nav_frame);
-    nav_generator_btn_ = make_nav_button(
-        tr("Generator"), tr("Generator (Ctrl+3)"), nav_frame);
-    nav_settings_btn_ = make_nav_button(
-        tr("Settings"), tr("Settings (Ctrl+4)"), nav_frame);
-
+    nav_book_btn_ = make_nav_button(tr("Vault"), tr("Vault (Ctrl+1)"), scroll_host);
+    nav_generator_btn_ = make_nav_button(tr("Generator"), tr("Generator (Ctrl+2)"), scroll_host);
+    nav_settings_btn_ = make_nav_button(tr("Settings"), tr("Settings (Ctrl+3)"), scroll_host);
     nav_group_->addButton(nav_book_btn_, kSidebarBook);
-    nav_group_->addButton(nav_input_btn_, kSidebarInput);
     nav_group_->addButton(nav_generator_btn_, kSidebarGenerator);
     nav_group_->addButton(nav_settings_btn_, kSidebarSettings);
+    side_layout->addWidget(nav_book_btn_);
+    side_layout->addWidget(nav_generator_btn_);
+    side_layout->addWidget(nav_settings_btn_);
 
-    nav_layout->addWidget(nav_book_btn_);
-    nav_layout->addWidget(nav_input_btn_);
-    nav_layout->addWidget(nav_generator_btn_);
-    nav_layout->addWidget(nav_settings_btn_);
-    nav_layout->addStretch(1);
+    connect(nav_group_, &QButtonGroup::idClicked, this, &MainWindow::on_nav_clicked);
 
-    layout->addWidget(nav_frame, 1);
+    // ── 2) 分类筛选 ──
+    side_layout->addSpacing(10);
+    side_layout->addWidget(make_section_label(tr("CATEGORIES"), scroll_host));
+    build_sidebar_categories(scroll_host);
 
-    // 底部状态 + 锁定
+    // ── 3) 标签筛选 ──
+    side_layout->addSpacing(10);
+    side_layout->addWidget(make_section_label(tr("TAGS"), scroll_host));
+    build_sidebar_tags(scroll_host);
+
+    side_layout->addStretch(1);
+
+    // ── 底部状态 + 锁定 ──
     auto* bottom_frame = new QFrame(parent);
     auto* bottom_layout = new QVBoxLayout(bottom_frame);
-    bottom_layout->setContentsMargins(18, 16, 18, 16);
+    bottom_layout->setContentsMargins(18, 14, 18, 16);
     bottom_layout->setSpacing(12);
-
     auto* status_row = new QHBoxLayout();
     status_row->setSpacing(8);
     service_status_dot_ = new QLabel(bottom_frame);
     service_status_dot_->setFixedSize(8, 8);
     service_status_dot_->setProperty("cssClass", QStringLiteral("statusDotOk"));
     status_row->addWidget(service_status_dot_);
-
-    service_status_label_ = new QLabel(
-        tr("Service connected"), bottom_frame);
+    service_status_label_ = new QLabel(tr("Service connected"), bottom_frame);
     service_status_label_->setProperty("cssClass", QStringLiteral("caption"));
     status_row->addWidget(service_status_label_);
     status_row->addStretch(1);
     bottom_layout->addLayout(status_row);
-
     sidebar_lock_btn_ = new QPushButton(bottom_frame);
     sidebar_lock_btn_->setIconSize(QSize(16, 16));
     sidebar_lock_btn_->setText(tr("Lock vault"));
@@ -567,14 +598,56 @@ void MainWindow::build_sidebar(QWidget* parent) {
     sidebar_lock_btn_->setFixedHeight(40);
     sidebar_lock_btn_->setProperty("cssClass", QStringLiteral("outline"));
     bottom_layout->addWidget(sidebar_lock_btn_);
-
     layout->addWidget(bottom_frame);
 
-    // 信号槽
-    connect(nav_group_, &QButtonGroup::idClicked,
-            this, &MainWindow::on_nav_clicked);
-    connect(sidebar_lock_btn_, &QPushButton::clicked,
-            this, &MainWindow::on_lock_clicked);
+    connect(sidebar_lock_btn_, &QPushButton::clicked, this, &MainWindow::on_lock_clicked);
+}
+
+void MainWindow::build_sidebar_categories(QWidget* parent) {
+    // 分类按钮挂在 sideScroll 内：找到其 QVBoxLayout（即 parent 的 layout）。
+    auto* layout = qobject_cast<QVBoxLayout*>(parent->layout());
+    if (!layout) return;
+
+    category_group_ = new QButtonGroup(this);
+    category_group_->setExclusive(true);
+
+    struct Cat { int id; const char* text; const char* svg; };
+    const Cat cats[] = {
+        { kCategoryAll,      QT_TR_NOOP("All items"),   ":/icons/database.svg" },
+        { kCategoryLogin,    QT_TR_NOOP("Logins"),      ":/icons/key-round.svg" },
+        { kCategoryNote,     QT_TR_NOOP("Secure notes"),":/icons/file-plus-2.svg" },
+        { kCategoryCard,     QT_TR_NOOP("Cards"),       ":/icons/user.svg" },
+        { kCategoryIdentity, QT_TR_NOOP("Identities"),  ":/icons/shield.svg" },
+    };
+    for (const auto& c : cats) {
+        auto* btn = new QPushButton(tr(c.text), parent);
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setIconSize(QSize(16, 16));
+        btn->setIcon(tinted_icon(QString::fromLatin1(c.svg), IconRole::Normal));
+        btn->setProperty("cssClass", QStringLiteral("sideFilter"));
+        category_group_->addButton(btn, c.id);
+        layout->addWidget(btn);
+    }
+    if (auto* all = category_group_->button(kCategoryAll)) all->setChecked(true);
+
+    connect(category_group_, &QButtonGroup::idClicked,
+            this, &MainWindow::on_category_clicked);
+}
+
+void MainWindow::build_sidebar_tags(QWidget* parent) {
+    auto* outer = qobject_cast<QVBoxLayout*>(parent->layout());
+    if (!outer) return;
+
+    tag_list_widget_ = new QWidget(parent);
+    tag_list_layout_ = new QVBoxLayout(tag_list_widget_);
+    tag_list_layout_->setContentsMargins(0, 0, 0, 0);
+    tag_list_layout_->setSpacing(2);
+    outer->addWidget(tag_list_widget_);
+
+    tag_group_ = new QButtonGroup(this);
+    tag_group_->setExclusive(true);
+    connect(tag_group_, &QButtonGroup::idClicked, this, &MainWindow::on_tag_clicked);
 }
 
 void MainWindow::build_topbar(QWidget* parent) {
@@ -590,88 +663,91 @@ void MainWindow::build_topbar(QWidget* parent) {
     topbar_frame_->setProperty("cssClass", QStringLiteral("topbar"));
     topbar_frame_->setFixedHeight(56);
     auto* topbar_layout = new QHBoxLayout(topbar_frame_);
-    // 右侧留出窗口控制按钮位置（Minimize/Close按钮直接贴右边缘）
-    topbar_layout->setContentsMargins(24, 0, 8, 0);
-    topbar_layout->setSpacing(12);
+    topbar_layout->setContentsMargins(20, 0, 8, 0);
+    topbar_layout->setSpacing(10);
 
-    // 左侧：标题 + 副标题
+    // 页面标题（窄）
     topbar_title_ = new QLabel(topbar_frame_);
     topbar_title_->setProperty("cssClass", QStringLiteral("title"));
-    // 限制最大宽度并Disable换行，配合 set_topbar_title 的 elide 截断，
-    // 防止窗口Minimize（1200×800）时标题挤压右侧 4 个按钮。
-    topbar_title_->setMaximumWidth(200);
+    topbar_title_->setMaximumWidth(120);
     topbar_title_->setWordWrap(false);
     topbar_layout->addWidget(topbar_title_);
 
-    topbar_subtitle_ = new QLabel(topbar_frame_);
-    topbar_subtitle_->setProperty("cssClass", QStringLiteral("muted"));
-    topbar_layout->addWidget(topbar_subtitle_);
-
-    // 条目数 badge
     topbar_count_badge_ = new QLabel(topbar_frame_);
     topbar_count_badge_->setProperty("cssClass", QStringLiteral("badge"));
     topbar_count_badge_->setAlignment(Qt::AlignCenter);
     topbar_count_badge_->hide();
     topbar_layout->addWidget(topbar_count_badge_);
 
+    topbar_layout->addSpacing(8);
+
+    // ── 全局搜索框 ──
+    global_search_edit_ = new QLineEdit(topbar_frame_);
+    global_search_edit_->setProperty("cssClass", QStringLiteral("globalSearch"));
+    global_search_edit_->setPlaceholderText(tr("Search all items..."));
+    global_search_edit_->setClearButtonEnabled(true);
+    global_search_edit_->setMaximumWidth(420);
+    global_search_edit_->setMinimumWidth(160);
+    global_search_edit_->setFixedHeight(36);
+    topbar_layout->addWidget(global_search_edit_, 1);
+
     topbar_layout->addStretch(1);
 
-    // 右侧：Always on top + 锁定
-    pin_btn_ = make_icon_button(
-        tr("Always on top"), topbar_frame_);
+    // ── 新建按钮（主色） ──
+    new_item_btn_ = new QPushButton(tr("New item"), topbar_frame_);
+    new_item_btn_->setCursor(Qt::PointingHandCursor);
+    new_item_btn_->setIconSize(QSize(16, 16));
+    new_item_btn_->setFixedHeight(36);
+    new_item_btn_->setProperty("cssClass", QStringLiteral("primary"));
+    topbar_layout->addWidget(new_item_btn_);
+
+    // ── 功能图标按钮 ──
+    theme_btn_ = make_icon_button(tr("Toggle theme"), topbar_frame_);
+    topbar_layout->addWidget(theme_btn_);
+
+    pin_btn_ = make_icon_button(tr("Always on top"), topbar_frame_);
     pin_btn_->setCheckable(true);
     topbar_layout->addWidget(pin_btn_);
 
-    topbar_lock_btn_ = make_icon_button(
-        tr("Lock vault"), topbar_frame_);
+    topbar_lock_btn_ = make_icon_button(tr("Lock vault"), topbar_frame_);
     topbar_layout->addWidget(topbar_lock_btn_);
 
     // ── 窗口控制按钮（贴右边缘） ──
-    // 与功能按钮之间留 4px 间隔
-    topbar_layout->addSpacing(4);
-
-    minimize_btn_ = make_icon_button(
-        tr("Minimize"), topbar_frame_);
+    topbar_layout->addSpacing(2);
+    minimize_btn_ = make_icon_button(tr("Minimize"), topbar_frame_);
     topbar_layout->addWidget(minimize_btn_);
-
-    close_btn_ = make_icon_button(
-        tr("Close"), topbar_frame_);
-    // Close按钮 hover 时使用红色背景，更接近 Windows 原生体验
+    close_btn_ = make_icon_button(tr("Close"), topbar_frame_);
     close_btn_->setProperty("cssClass", QStringLiteral("closeBtn"));
     topbar_layout->addWidget(close_btn_);
 
     layout->addWidget(topbar_frame_);
 
-    connect(pin_btn_, &QPushButton::clicked,
-            this, &MainWindow::on_pin_clicked);
-    connect(topbar_lock_btn_, &QPushButton::clicked,
-            this, &MainWindow::on_lock_clicked);
-    connect(minimize_btn_, &QPushButton::clicked,
-            this, &MainWindow::on_minimize_clicked);
-    connect(close_btn_, &QPushButton::clicked,
-            this, &MainWindow::on_close_clicked);
+    connect(new_item_btn_, &QPushButton::clicked, this, &MainWindow::on_new_item_clicked);
+    connect(global_search_edit_, &QLineEdit::textChanged,
+            this, &MainWindow::on_global_search_text_changed);
+    connect(theme_btn_, &QPushButton::clicked, this, &MainWindow::on_theme_clicked);
+    connect(pin_btn_, &QPushButton::clicked, this, &MainWindow::on_pin_clicked);
+    connect(topbar_lock_btn_, &QPushButton::clicked, this, &MainWindow::on_lock_clicked);
+    connect(minimize_btn_, &QPushButton::clicked, this, &MainWindow::on_minimize_clicked);
+    connect(close_btn_, &QPushButton::clicked, this, &MainWindow::on_close_clicked);
 }
 
 void MainWindow::update_topbar_for_view(int row) {
     switch (row) {
         case kSidebarBook:
             set_topbar_title(tr("Vault"));
-            topbar_subtitle_->setText(QString());
             topbar_count_badge_->show();
             break;
         case kSidebarInput:
             set_topbar_title(tr("New Item"));
-            topbar_subtitle_->setText(tr("Create a login item"));
             topbar_count_badge_->hide();
             break;
         case kSidebarGenerator:
             set_topbar_title(tr("Generator"));
-            topbar_subtitle_->setText(tr("Generate a strong random password"));
             topbar_count_badge_->hide();
             break;
         case kSidebarSettings:
             set_topbar_title(tr("Settings"));
-            topbar_subtitle_->setText(tr("Version ") + QStringLiteral(YULI_VAULT_VERSION));
             topbar_count_badge_->hide();
             break;
         default:
@@ -742,7 +818,6 @@ void MainWindow::refresh_nav_icons() {
     struct Nav { QPushButton* btn; const char* svg; };
     const Nav navs[] = {
         { nav_book_btn_,      ":/icons/key-round.svg" },
-        { nav_input_btn_,     ":/icons/file-plus-2.svg" },
         { nav_generator_btn_, ":/icons/wand-2.svg" },
         { nav_settings_btn_,  ":/icons/settings.svg" },
     };
@@ -771,6 +846,17 @@ void MainWindow::refresh_topbar_icons() {
         close_btn_->setIcon(tinted_icon(QStringLiteral(":/icons/x.svg"), IconRole::Normal));
     if (sidebar_lock_btn_)
         sidebar_lock_btn_->setIcon(tinted_icon(QStringLiteral(":/icons/lock.svg"), IconRole::Normal));
+    if (new_item_btn_)
+        new_item_btn_->setIcon(tinted_icon(QStringLiteral(":/icons/plus.svg"), IconRole::Active));
+    refresh_theme_icon();
+}
+
+void MainWindow::refresh_theme_icon() {
+    if (!theme_btn_) return;
+    const QString svg = Theme::is_dark()
+        ? QStringLiteral(":/icons/sun.svg")
+        : QStringLiteral(":/icons/moon.svg");
+    theme_btn_->setIcon(tinted_icon(svg, IconRole::Normal));
 }
 
 void MainWindow::apply_window_border() {
@@ -919,11 +1005,10 @@ void MainWindow::on_entry_count_changed(int count) {
 }
 
 void MainWindow::on_entry_add_requested() {
-    // PasswordBookView 空状态「New item」→ 切到 InputView 并聚焦首字段
+    // 顶栏「New item」/ 空状态 / Ctrl+2 → 切到 InputView 并聚焦首字段。
+    // New Item 在 v4.0.0 不占用侧边栏导航位，故只切内容区、不设 nav checked。
     content_stack_->setCurrentIndex(kSidebarInput);
-    if (nav_input_btn_) nav_input_btn_->setChecked(true);
     update_topbar_for_view(kSidebarInput);
-    refresh_nav_icons();
     if (input_view_) input_view_->focus_first_field();
 }
 
@@ -965,6 +1050,95 @@ void MainWindow::on_nav_clicked(int row) {
     }
     if (row == kSidebarSettings && settings_view_) {
         settings_view_->refresh_status();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v4.0.0：侧边栏筛选 + 顶栏操作
+// ---------------------------------------------------------------------------
+
+void MainWindow::on_category_clicked(int id) {
+    // 分类筛选作用于 Vault 视图：切到 Vault 并应用类型过滤。
+    if (content_stack_->currentIndex() != kSidebarBook) {
+        if (nav_book_btn_) nav_book_btn_->setChecked(true);
+        content_stack_->setCurrentIndex(kSidebarBook);
+        update_topbar_for_view(kSidebarBook);
+        refresh_nav_icons();
+    }
+    if (!book_view_) return;
+
+    int type = -1;  // 全部
+    switch (id) {
+        case kCategoryLogin:    type = static_cast<int>(core::VaultItemType::Login); break;
+        case kCategoryNote:     type = static_cast<int>(core::VaultItemType::SecureNote); break;
+        case kCategoryCard:     type = static_cast<int>(core::VaultItemType::Card); break;
+        case kCategoryIdentity: type = static_cast<int>(core::VaultItemType::Identity); break;
+        default: break;
+    }
+    book_view_->filter_by_type(type);
+}
+
+void MainWindow::on_tag_clicked(int id) {
+    // QButtonGroup 的 id 即为标签数据库 id（见 on_tags_loaded）。
+    // 再次点击已选中的标签 → 取消筛选。
+    auto* btn = tag_group_ ? tag_group_->button(id) : nullptr;
+    const bool was_checked = btn && btn->isChecked();
+    if (was_checked) {
+        // QButtonGroup 是 exclusive，无法取消到「全不选」；手动清掉 checked。
+        btn->setChecked(false);
+    }
+
+    if (content_stack_->currentIndex() != kSidebarBook) {
+        if (nav_book_btn_) nav_book_btn_->setChecked(true);
+        content_stack_->setCurrentIndex(kSidebarBook);
+        update_topbar_for_view(kSidebarBook);
+        refresh_nav_icons();
+    }
+    if (!book_view_) return;
+    book_view_->filter_by_tag(was_checked ? 0 : static_cast<int64_t>(id));
+}
+
+void MainWindow::on_new_item_clicked() {
+    on_entry_add_requested();
+}
+
+void MainWindow::on_global_search_text_changed(const QString& text) {
+    // 顶栏全局搜索：切到 Vault 视图并应用文本过滤，同步刷新列表。
+    if (content_stack_->currentIndex() != kSidebarBook) {
+        if (nav_book_btn_) nav_book_btn_->setChecked(true);
+        content_stack_->setCurrentIndex(kSidebarBook);
+        update_topbar_for_view(kSidebarBook);
+        refresh_nav_icons();
+    }
+    if (book_view_) book_view_->apply_global_search(text);
+}
+
+void MainWindow::on_theme_clicked() {
+    Theme::toggle();
+    refresh_theme_icon();
+    refresh_nav_icons();
+    refresh_topbar_icons();
+}
+
+void MainWindow::on_tags_loaded(const QVector<QPair<int64_t, QString>>& tags) {
+    if (!tag_group_ || !tag_list_layout_) return;
+
+    // 清空旧按钮（QButtonGroup::removeButton 后再 delete）。
+    const auto old_buttons = tag_group_->buttons();
+    for (auto* b : old_buttons) {
+        tag_group_->removeButton(b);
+        b->deleteLater();
+    }
+
+    for (const auto& tag : tags) {
+        auto* btn = new QPushButton(tag.second, tag_list_widget_);
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setProperty("cssClass", QStringLiteral("sideFilter"));
+        // 用数据库标签 id 作为 group id；id 可能超出 int 范围时截断（实际不会）。
+        const int gid = static_cast<int>(tag.first);
+        tag_group_->addButton(btn, gid);
+        tag_list_layout_->addWidget(btn);
     }
 }
 

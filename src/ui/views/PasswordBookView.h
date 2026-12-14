@@ -14,7 +14,9 @@
 #pragma once
 
 #include <QHash>
+#include <QPair>
 #include <QString>
+#include <QVector>
 #include <QWidget>
 
 #include <cstdint>
@@ -55,6 +57,17 @@ public:
     /// 把焦点Settings到左侧列表（供 MainWindow 视图切换后键盘导航调用）。
     void focus_list();
 
+    /// v4.0.0 侧边栏联动：按条目类型筛选。
+    /// type < 0 表示全部类型；否则匹配 entry.type。
+    void filter_by_type(int type);
+
+    /// v4.0.0 侧边栏联动：按标签筛选。
+    /// tag_id == 0 表示不过滤；否则只显示包含该标签的条目。
+    void filter_by_tag(int64_t tag_id);
+
+    /// v4.0.0 顶栏全局搜索：以给定文本过滤列表（与本地搜索框行为一致）。
+    void apply_global_search(const QString& text);
+
 signals:
     /// Edit条目时触发，MainWindow 可用于切换视图或Refresh。
     void entry_updated(int64_t id);
@@ -64,6 +77,9 @@ signals:
 
     /// 用户在空状态点击「New item」时触发，MainWindow 切换到 InputView。
     void entry_add_requested();
+
+    /// v4.0.0：标签列表异步加载完成（id -> name），供 MainWindow 构建侧边栏筛选。
+    void tags_loaded(const QVector<QPair<int64_t, QString>>& tags);
 
 private slots:
     void on_search_clicked();
@@ -80,6 +96,10 @@ private slots:
 private:
     void build_ui();
     void populate_list(const std::vector<core::PasswordEntry>& entries);
+    /// 把当前 entries_ 按 类型/标签/全局搜索 三个条件过滤后写入 model。
+    void apply_filters();
+    /// 异步加载全部标签，供 MainWindow 构建侧边栏标签筛选列表。
+    void load_tags_async();
     void clear_detail();
     void load_detail(const core::PasswordEntry& entry);
     void set_detail_actions_enabled(bool enabled);
@@ -96,6 +116,11 @@ private:
 
     IpcClient* client_;
     std::vector<core::PasswordEntry> entries_;
+    /// v4.0.0：未过滤的完整列表（筛选条件作用于其上的视图）。
+    std::vector<core::PasswordEntry> all_entries_;
+    int filter_type_ = -1;       ///< -1=全部；否则 core::VaultItemType
+    int64_t filter_tag_id_ = 0;  ///< 0=不过滤
+    QString global_search_text_;
     int64_t current_id_ = 0;
     bool password_visible_ = false;
 
@@ -129,6 +154,14 @@ private:
     QPushButton* copy_pwd_btn_ = nullptr;
     QPushButton* edit_btn_ = nullptr;
     QPushButton* delete_btn_ = nullptr;
+
+    // v4.0.0：字段 caption（按类型改写字段名，如 Card number / CVV）
+    QLabel* field_title_caption_ = nullptr;
+    QLabel* field_username_caption_ = nullptr;
+    QLabel* field_account_caption_ = nullptr;
+    QLabel* field_website_caption_ = nullptr;
+    QLabel* field_password_caption_ = nullptr;
+    QLabel* field_note_caption_ = nullptr;
 
     QLabel* field_entry_name_ = nullptr;
     QLabel* field_account_ = nullptr;

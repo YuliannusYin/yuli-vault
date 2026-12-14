@@ -114,6 +114,8 @@ PasswordBookView::PasswordBookView(IpcClient* client, QWidget* parent)
 {
     build_ui();
     set_detail_actions_enabled(false);
+    // v4.0.0：异步加载标签供侧边栏筛选（连接建立后由 MainWindow 拉起服务）。
+    load_tags_async();
 }
 
 PasswordBookView::~PasswordBookView() = default;
@@ -307,7 +309,7 @@ void PasswordBookView::build_ui() {
     fields_layout->setSpacing(16);
 
     auto add_field_row = [&](const QString& caption, QLabel*& value_label,
-                              QPushButton*& copy_btn) {
+                              QPushButton*& copy_btn, QLabel** caption_out = nullptr) {
         auto* row = new QFrame(detail_container_);
         row->setProperty("cssClass", QStringLiteral("fieldRow"));
         auto* row_layout = new QVBoxLayout(row);
@@ -317,6 +319,7 @@ void PasswordBookView::build_ui() {
         auto* caption_label = new QLabel(caption, row);
         caption_label->setProperty("cssClass", QStringLiteral("fieldCaption"));
         row_layout->addWidget(caption_label);
+        if (caption_out) *caption_out = caption_label;
 
         auto* value_row = new QHBoxLayout();
         value_row->setSpacing(8);
@@ -335,15 +338,15 @@ void PasswordBookView::build_ui() {
     };
 
     // Title
-    add_field_row(tr("Title"), field_entry_name_, copy_entry_name_btn_);
+    add_field_row(tr("Title"), field_entry_name_, copy_entry_name_btn_, &field_title_caption_);
     // Username
-    add_field_row(tr("Username"), field_username_, copy_user_field_btn_);
+    add_field_row(tr("Username"), field_username_, copy_user_field_btn_, &field_username_caption_);
     // Account（用 user.svg 区分于Password字段的 key.svg）
-    add_field_row(tr("Account"), field_account_, copy_account_field_btn_);
+    add_field_row(tr("Account"), field_account_, copy_account_field_btn_, &field_account_caption_);
     if (copy_account_field_btn_)
         copy_account_field_btn_->setIcon(tinted_icon(QStringLiteral(":/icons/user.svg"), IconRole::Normal));
     // Website
-    add_field_row(tr("Website"), field_website_, copy_website_btn_);
+    add_field_row(tr("Website"), field_website_, copy_website_btn_, &field_website_caption_);
 
     // Password行（特殊：带可见性切换 + Strong度 badge）
     auto* pwd_row = new QFrame(detail_container_);
@@ -352,9 +355,9 @@ void PasswordBookView::build_ui() {
     pwd_row_layout->setContentsMargins(0, 0, 0, 12);
     pwd_row_layout->setSpacing(6);
 
-    auto* pwd_caption = new QLabel(tr("Password"), pwd_row);
-    pwd_caption->setProperty("cssClass", QStringLiteral("fieldCaption"));
-    pwd_row_layout->addWidget(pwd_caption);
+    field_password_caption_ = new QLabel(tr("Password"), pwd_row);
+    field_password_caption_->setProperty("cssClass", QStringLiteral("fieldCaption"));
+    pwd_row_layout->addWidget(field_password_caption_);
 
     auto* pwd_value_row = new QHBoxLayout();
     pwd_value_row->setSpacing(8);
@@ -402,9 +405,9 @@ void PasswordBookView::build_ui() {
     note_row_layout->setContentsMargins(0, 0, 0, 12);
     note_row_layout->setSpacing(6);
 
-    auto* note_caption = new QLabel(tr("Notes"), note_row);
-    note_caption->setProperty("cssClass", QStringLiteral("fieldCaption"));
-    note_row_layout->addWidget(note_caption);
+    field_note_caption_ = new QLabel(tr("Notes"), note_row);
+    field_note_caption_->setProperty("cssClass", QStringLiteral("fieldCaption"));
+    note_row_layout->addWidget(field_note_caption_);
 
     field_note_ = new QTextBrowser(note_row);
     field_note_->setOpenExternalLinks(true);
@@ -632,18 +635,86 @@ void PasswordBookView::on_search_text_changed(const QString& text) {
 }
 
 void PasswordBookView::populate_list(const std::vector<core::PasswordEntry>& new_entries) {
-    entries_ = new_entries;
-    model_->set_entries(entries_);
+    // v4.0.0：保存全量列表，实际显示由 apply_filters() 决定。
+    all_entries_ = new_entries;
+    apply_filters();
+}
 
+void PasswordBookView::apply_filters() {
+    entries_.clear();
+    for (const auto& e : all_entries_) {
+        // 分类筛选
+        if (filter_type_ >= 0 &&
+            static_cast<int>(e.type) != filter_type_) {
+            continue;
+        }
+        // 标签筛选：条目 tags 中需包含 filter_tag_id_
+        if (filter_tag_id_ != 0) {
+            bool matched = false;
+            for (const auto& tag : e.tags) {
+                if (tag.id == filter_tag_id_) { matched = true; break; }
+            }
+            if (!matched) continue;
+        }
+        // 全局搜索文本：匹配标题/账号/用户名/网站/备注（大小写不敏感）
+        if (!global_search_text_.isEmpty()) {
+            const QString needle = global_search_text_.trimmed();
+            const QString hay = QString::fromStdString(e.title) + QChar(' ')
+                + QString::fromStdString(e.account) + QChar(' ')
+                + QString::fromStdString(e.username) + QChar(' ')
+                + QString::fromStdString(e.website) + QChar(' ')
+                + QString::fromStdString(e.note);
+            if (!hay.contains(needle, Qt::CaseInsensitive)) continue;
+        }
+        entries_.push_back(e);
+    }
+
+    model_->set_entries(entries_);
     emit entry_count_changed(static_cast<int>(entries_.size()));
 
     if (entries_.empty()) {
-        show_empty_state(tr("No items yet"));
+        const bool has_filters = (filter_type_ >= 0 || filter_tag_id_ != 0 ||
+                                  !global_search_text_.isEmpty());
+        show_empty_state(has_filters ? tr("No matching items") : tr("No items yet"));
     } else {
         // 默认选Medium第一条；currentChanged 信号会触发 load_detail
         const QModelIndex first = model_->index(0);
         list_->setCurrentIndex(first);
     }
+}
+
+void PasswordBookView::filter_by_type(int type) {
+    filter_type_ = type;
+    apply_filters();
+}
+
+void PasswordBookView::filter_by_tag(int64_t tag_id) {
+    filter_tag_id_ = tag_id;
+    apply_filters();
+}
+
+void PasswordBookView::apply_global_search(const QString& text) {
+    global_search_text_ = text;
+    apply_filters();
+}
+
+void PasswordBookView::load_tags_async() {
+    if (!client_) return;
+    auto* watcher = new QFutureWatcher<core::Result<protocol::ListTagsResponse>>(this);
+    connect(watcher, &QFutureWatcher<core::Result<protocol::ListTagsResponse>>::finished,
+            this, [this, watcher]() {
+        auto result = watcher->result();
+        if (result.ok()) {
+            QVector<QPair<int64_t, QString>> tags;
+            tags.reserve(static_cast<qsizetype>(result.value().tags.size()));
+            for (const auto& t : result.value().tags) {
+                tags.append(qMakePair(t.id, QString::fromStdString(t.name)));
+            }
+            emit tags_loaded(tags);
+        }
+        watcher->deleteLater();
+    });
+    watcher->setFuture(client_->list_tags_async());
 }
 
 // ---------------------------------------------------------------------------
@@ -736,7 +807,7 @@ void PasswordBookView::load_detail(const core::PasswordEntry& entry) {
     detail_title_->setText(QString::fromStdString(entry.title));
     detail_title_->show();
     const QString type_label = vault_item_type_label(entry.type);
-    if (entry.account.empty() || !vault_item_type_has_login_editor(entry.type)) {
+    if (entry.account.empty()) {
         detail_subtitle_->setText(type_label);
     } else {
         detail_subtitle_->setText(
@@ -744,89 +815,88 @@ void PasswordBookView::load_detail(const core::PasswordEntry& entry) {
     }
     detail_subtitle_->show();
 
-    if (!vault_item_type_has_login_editor(entry.type)) {
-        auto hide_field_row = [](QLabel* lbl) {
-            if (lbl && lbl->parentWidget()) lbl->parentWidget()->hide();
-        };
-        copy_account_btn_->hide();
-        copy_pwd_btn_->hide();
-        edit_btn_->hide();
-        delete_btn_->show();
-        hide_field_row(field_entry_name_);
-        hide_field_row(field_account_);
-        hide_field_row(field_username_);
-        hide_field_row(field_website_);
-        hide_field_row(field_password_);
-        if (field_tags_container_ && field_tags_container_->parentWidget()) {
-            field_tags_container_->parentWidget()->hide();
+    // v4.0.0：所有类型都可查看/编辑。按类型语义改写字段名、隐藏无关槽位，
+    // 并显示真实数据（不再出现「不支持此类型，请升级」）。
+    const FieldSemantics sem = field_semantics(entry.type);
+    auto set_caption = [](QLabel* caption, const char* text) {
+        if (caption) caption->setText(QCoreApplication::translate("FieldSemantics", text));
+    };
+    auto show_row = [](QLabel* value_label, bool show) {
+        if (value_label && value_label->parentWidget()) {
+            value_label->parentWidget()->setVisible(show);
         }
+    };
+
+    set_caption(field_title_caption_, sem.title);
+    set_caption(field_username_caption_, sem.username);
+    set_caption(field_account_caption_, sem.account);
+    set_caption(field_website_caption_, sem.website);
+    set_caption(field_password_caption_, sem.password);
+    set_caption(field_note_caption_, "Notes");
+
+    // 按语义显示/隐藏字段行
+    show_row(field_entry_name_, true);
+    show_row(field_username_, sem.show_username);
+    show_row(field_account_, sem.show_account);
+    show_row(field_website_, sem.show_website);
+    show_row(field_password_, sem.show_password);
+    if (field_password_ && field_password_->parentWidget())
+        field_password_->parentWidget()->setVisible(sem.show_password);
+
+    // 顶部快捷按钮：仅登录类型显示「复制账号/密码」
+    const bool is_login = (entry.type == core::VaultItemType::Login);
+    if (copy_account_btn_) copy_account_btn_->setVisible(is_login && !entry.account.empty());
+    if (copy_pwd_btn_) copy_pwd_btn_->setVisible(is_login && !entry.password.empty());
+    if (edit_btn_) edit_btn_->setEnabled(true);
+
+    // Title
+    field_entry_name_->setText(QString::fromStdString(entry.title));
+    // Username
+    field_username_->setText(QString::fromStdString(entry.username));
+    // Account
+    field_account_->setText(QString::fromStdString(entry.account));
+    // Website
+    field_website_->setText(QString::fromStdString(entry.website));
+
+    // Password：登录类走掩码+强度评估；其他类型（Card CVV 等）按明文敏感值掩码显示
+    if (sem.show_password) {
+        field_password_->setText(QStringLiteral("████████████"));
+        if (toggle_pwd_btn_) {
+            toggle_pwd_btn_->setIcon(tinted_icon(QStringLiteral(":/icons/eye.svg"), IconRole::Normal));
+            toggle_pwd_btn_->setToolTip(is_login ? tr("Show password") : tr("Show value"));
+            toggle_pwd_btn_->setVisible(true);
+        }
+        if (copy_pwd_field_btn_) copy_pwd_field_btn_->setVisible(true);
+
+        if (is_login && client_) {
+            // 强度评估仅对登录密码有意义
+            strength_badge_->hide();
+            const int64_t entry_id = entry.id;
+            auto* watcher = new QFutureWatcher<core::Result<protocol::EstimateStrengthResponse>>(this);
+            connect(watcher, &QFutureWatcher<core::Result<protocol::EstimateStrengthResponse>>::finished,
+                    this, [this, watcher, entry_id]() {
+                auto r = watcher->result();
+                if (current_id_ == entry_id && r.ok()) {
+                    const auto level = r.value().estimate.level;
+                    strength_badge_->setText(strength_text(level));
+                    strength_badge_->setProperty("cssClass", strength_badge_class(level));
+                    strength_badge_->style()->unpolish(strength_badge_);
+                    strength_badge_->style()->polish(strength_badge_);
+                    strength_badge_->show();
+                }
+                watcher->deleteLater();
+            });
+            watcher->setFuture(client_->estimate_strength_async(entry.password));
+        } else if (strength_badge_) {
+            strength_badge_->hide();
+        }
+    } else {
         if (strength_badge_) strength_badge_->hide();
         if (toggle_pwd_btn_) toggle_pwd_btn_->hide();
-        if (copy_entry_name_btn_) copy_entry_name_btn_->hide();
-        if (copy_account_field_btn_) copy_account_field_btn_->hide();
-        if (copy_user_field_btn_) copy_user_field_btn_->hide();
-        if (copy_website_btn_) copy_website_btn_->hide();
         if (copy_pwd_field_btn_) copy_pwd_field_btn_->hide();
-        if (open_external_btn_) open_external_btn_->hide();
-        field_note_->setHtml(tr("<p>This item type is not supported in this version. Update Yuli Vault to open it.</p>"));
-        field_note_->parentWidget()->show();
-        field_created_->setText(format_time(entry.created_at));
-        field_created_->show();
-        field_updated_->setText(format_time(entry.updated_at));
-        field_updated_->show();
-        set_detail_actions_enabled(true);
-        if (edit_btn_) edit_btn_->setEnabled(false);
-        if (copy_account_btn_) copy_account_btn_->setEnabled(false);
-        if (copy_pwd_btn_) copy_pwd_btn_->setEnabled(false);
-        return;
     }
 
-    copy_account_btn_->show();
-    copy_pwd_btn_->show();
-    edit_btn_->show();
     delete_btn_->show();
-
-    // 字段（顺序与 UI 布局保持一致：Title→Username→Account→Website）
-    field_entry_name_->setText(QString::fromStdString(entry.title));
-    field_entry_name_->parentWidget()->show();
-    field_username_->setText(QString::fromStdString(entry.username));
-    field_username_->parentWidget()->show();
-    field_account_->setText(QString::fromStdString(entry.account));
-    field_account_->parentWidget()->show();
-    field_website_->setText(QString::fromStdString(entry.website));
-    field_website_->parentWidget()->show();
-
-    // Password：默认掩码（方块字符 ████，参考 Telegram 桌面端风格）
-    field_password_->setText(QStringLiteral("████████████"));
-    field_password_->parentWidget()->show();
-    toggle_pwd_btn_->setIcon(tinted_icon(QStringLiteral(":/icons/eye.svg"), IconRole::Normal));
-    toggle_pwd_btn_->setToolTip(tr("Show password"));
-    toggle_pwd_btn_->show();
-    copy_pwd_field_btn_->show();
-
-    // Strong度 badge：异步查询，结果回来后再显示
-    //   仅当用户仍在看同一 entry 时才更新（避免竞态导致显示错位）
-    if (client_) {
-        strength_badge_->hide();
-        const int64_t entry_id = entry.id;
-        auto* watcher = new QFutureWatcher<core::Result<protocol::EstimateStrengthResponse>>(this);
-        connect(watcher, &QFutureWatcher<core::Result<protocol::EstimateStrengthResponse>>::finished,
-                this, [this, watcher, entry_id]() {
-            auto r = watcher->result();
-            if (current_id_ == entry_id && r.ok()) {
-                const auto level = r.value().estimate.level;
-                strength_badge_->setText(strength_text(level));
-                strength_badge_->setProperty("cssClass", strength_badge_class(level));
-                strength_badge_->style()->unpolish(strength_badge_);
-                strength_badge_->style()->polish(strength_badge_);
-                strength_badge_->show();
-            }
-            watcher->deleteLater();
-        });
-        watcher->setFuture(client_->estimate_strength_async(entry.password));
-    } else {
-        strength_badge_->hide();
-    }
 
     // Tags：清空旧芯片，按 entry.tags 重建
     while (field_tags_layout_->count() > 0) {
@@ -871,9 +941,9 @@ void PasswordBookView::load_detail(const core::PasswordEntry& entry) {
     field_updated_->show();
 
     copy_entry_name_btn_->show();
-    copy_account_field_btn_->show();
-    copy_user_field_btn_->show();
-    copy_website_btn_->show();
+    copy_account_field_btn_->setVisible(sem.show_account);
+    copy_user_field_btn_->setVisible(sem.show_username);
+    copy_website_btn_->setVisible(sem.show_website);
 
     // 外部链接
     if (entry.website.empty()) {
@@ -962,12 +1032,7 @@ void PasswordBookView::on_toggle_password_clicked() {
 void PasswordBookView::on_edit_clicked() {
     const auto* entry = current_entry();
     if (!entry) return;
-    if (!vault_item_type_has_login_editor(entry->type)) {
-        QMessageBox::information(
-            this, tr("Unsupported item"),
-            tr("This item type is not supported in this version. Update Yuli Vault to open it."));
-        return;
-    }
+    // v4.0.0：所有类型均可编辑（EditEntryDialog 按类型语义切换字段）。
 
     // 调用 get_entry 拿最新完整数据（含明文Password）。
     // 此处保持同步调用：dlg.exec() 是模态阻塞，调用期间 UI 本来就不响应；

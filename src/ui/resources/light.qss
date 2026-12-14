@@ -1050,3 +1050,71 @@ QLineEdit[cssClass="tagInput"] {
     border: none;
     background: transparent;
 }
+
+/* =============================================================================
+   v4.0.0 新增：三层侧边栏 + 顶栏全局搜索
+   ============================================================================= */
+QScrollArea[cssClass="sideScroll"] {
+    background-color: transparent;
+    border: none;
+}
+QScrollArea[cssClass="sideScroll"] QWidget {
+    background-color: transparent;
+}
+
+QLabel[cssClass="sideSection"] {
+    color: #8b95a8;
+    font-size: 11px;
+    padding: 4px 12px 2px 12px;
+    background-color: transparent;
+}
+
+QPushButton[cssClass="sideFilter"] {
+    background-color: transparent;
+    color: #5c6678;
+    border: none;
+    border-radius: 6px;
+    text-align: left;
+    padding: 0 14px;
+    min-height: 32px;
+    font-size: 12px;
+}
+QPushButton[cssClass="sideFilter"]:hover {
+    background-color: rgba(15, 22, 38, 0.04);
+    color: #0f1626;
+}
+QPushButton[cssClass="sideFilter"]:checked {
+    background-color: rgba(47, 95, 255, 0.10);
+    color: #2f5fff;
+}
+
+QLineEdit[cssClass="globalSearch"] {
+    background-color: rgba(15, 22, 38, 0.04);
+    color: #0f1626;
+    border: 1px solid rgba(15, 22, 38, 0.10);
+    border-radius: 18px;
+    padding: 6px 16px;
+    selection-background-color: rgba(47, 95, 255, 0.3);
+}
+QLineEdit[cssClass="globalSearch"]:focus {
+    border-color: #2f5fff;
+    background-color: #ffffff;
+}
+
+QPushButton[cssClass="typeChip"] {
+    background-color: rgba(15, 22, 38, 0.03);
+    color: #5c6678;
+    border: 1px solid rgba(15, 22, 38, 0.10);
+    border-radius: 16px;
+    padding: 4px 16px;
+    font-size: 12px;
+}
+QPushButton[cssClass="typeChip"]:hover {
+    background-color: rgba(15, 22, 38, 0.06);
+    color: #0f1626;
+}
+QPushButton[cssClass="typeChip"]:checked {
+    background-color: rgba(47, 95, 255, 0.10);
+    color: #2f5fff;
+    border-color: rgba(47, 95, 255, 0.4);
+}

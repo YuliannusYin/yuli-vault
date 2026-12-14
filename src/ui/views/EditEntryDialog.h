@@ -20,6 +20,7 @@
 #include "Types.h"
 
 class QCloseEvent;
+class QFrame;
 class QKeyEvent;
 class QLabel;
 class QLineEdit;
@@ -59,6 +60,8 @@ private slots:
 
 private:
     void build_ui();
+    /// v4.0.0：按条目类型语义改写字段标签/占位符/必填/显隐。
+    void apply_type_layout();
     /// 入口：启动 debounce 计时器，300ms 无新输入后发起异步Strong度评估。
     void update_strength(const QString& password);
     /// UI 更新：根据 service 返回的 StrengthEstimate RefreshStrong度文案。
@@ -71,6 +74,18 @@ private:
 
     IpcClient* client_;
     core::PasswordEntry entry_;
+
+    // v4.0.0：按类型语义化的字段标签 + 容器（显隐）
+    QLabel* title_label_ = nullptr;
+    QLabel* username_label_ = nullptr;
+    QLabel* account_label_ = nullptr;
+    QLabel* password_label_ = nullptr;
+    QLabel* website_label_ = nullptr;
+    QFrame* username_field_ = nullptr;
+    QFrame* account_field_ = nullptr;
+    QFrame* password_field_ = nullptr;
+    QWidget* strength_row_ = nullptr;
+    QFrame* website_field_ = nullptr;
 
     QLabel* error_label_ = nullptr;
     QLineEdit* entry_name_edit_ = nullptr;  ///< *必填* 条目显示标题

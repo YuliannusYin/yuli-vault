@@ -13,6 +13,7 @@
 #include "TagInputWidget.h"
 #include "Theme.h"
 #include "Toast.h"
+#include "VaultItemUi.h"
 
 #include <QCloseEvent>
 #include <QDateTime>
@@ -168,32 +169,39 @@ void EditEntryDialog::build_ui() {
     // 必填红星颜色按Theme动态决定（QSS 选择器对 QLabel 富文本 span 不生效）
     const QString danger_color = Theme::is_dark()
         ? QStringLiteral("#f56363") : QStringLiteral("#dc2626");
-    body_layout->addWidget(make_label(
-        tr("Title <span style=\"color:%1;\">*</span>").arg(danger_color)));
+    title_label_ = make_label(
+        tr("Title <span style=\"color:%1;\">*</span>").arg(danger_color));
+    body_layout->addWidget(title_label_);
     body_layout->addWidget(make_line_edit(entry_name_edit_,
         QStringLiteral(":/icons/database.svg")));
     entry_name_edit_->setText(QString::fromStdString(entry_.title));
     entry_name_edit_->setPlaceholderText(tr("e.g. GitHub personal"));
 
-    // ── Username（可选） ──
-    body_layout->addWidget(make_label(tr("Username")));
-    body_layout->addWidget(make_line_edit(username_edit_,
-        QStringLiteral(":/icons/at-sign.svg")));
+    // ── Username（语义随类型） ──
+    username_label_ = make_label(tr("Username"));
+    body_layout->addWidget(username_label_);
+    username_field_ = make_line_edit(username_edit_,
+        QStringLiteral(":/icons/at-sign.svg"));
+    body_layout->addWidget(username_field_);
     username_edit_->setText(QString::fromStdString(entry_.username));
     username_edit_->setPlaceholderText(tr("Display name, e.g. Alice"));
 
-    // ── *Account（必填） ──
-    body_layout->addWidget(make_label(
-        tr("Account <span style=\"color:%1;\">*</span>").arg(danger_color)));
-    body_layout->addWidget(make_line_edit(account_edit_,
-        QStringLiteral(":/icons/at-sign.svg")));
+    // ── Account（语义随类型） ──
+    account_label_ = make_label(
+        tr("Account <span style=\"color:%1;\">*</span>").arg(danger_color));
+    body_layout->addWidget(account_label_);
+    account_field_ = make_line_edit(account_edit_,
+        QStringLiteral(":/icons/at-sign.svg"));
+    body_layout->addWidget(account_field_);
     account_edit_->setText(QString::fromStdString(entry_.account));
     account_edit_->setPlaceholderText(tr("Login ID or email"));
 
-    // ── *Password（必填，带可见性 + Generate） ──
-    body_layout->addWidget(make_label(
-        tr("Password <span style=\"color:%1;\">*</span>").arg(danger_color)));
+    // ── Password（语义随类型，带可见性 + Generate） ──
+    password_label_ = make_label(
+        tr("Password <span style=\"color:%1;\">*</span>").arg(danger_color));
+    body_layout->addWidget(password_label_);
     auto* pwd_container = new QFrame(body);
+    password_field_ = pwd_container;
     pwd_container->setFixedHeight(40);
     pwd_container->setProperty("cssClass", QStringLiteral("inputField"));
     auto* pwd_layout = new QHBoxLayout(pwd_container);
@@ -235,19 +243,22 @@ void EditEntryDialog::build_ui() {
     body_layout->addWidget(pwd_container);
 
     // Strong度行
-    auto* strength_row = new QHBoxLayout();
+    strength_row_ = new QWidget(body);
+    auto* strength_row = new QHBoxLayout(strength_row_);
     strength_row->setContentsMargins(0, 4, 0, 0);
     strength_row->setSpacing(8);
-    strength_label_ = new QLabel(body);
+    strength_label_ = new QLabel(strength_row_);
     strength_label_->setProperty("cssClass", QStringLiteral("caption"));
     strength_row->addWidget(strength_label_);
     strength_row->addStretch(1);
-    body_layout->addLayout(strength_row);
+    body_layout->addWidget(strength_row_);
 
-    // ── Website（可选） ──
-    body_layout->addWidget(make_label(tr("Website")));
-    body_layout->addWidget(make_line_edit(website_edit_,
-        QStringLiteral(":/icons/globe.svg")));
+    // ── Website（语义随类型） ──
+    website_label_ = make_label(tr("Website"));
+    body_layout->addWidget(website_label_);
+    website_field_ = make_line_edit(website_edit_,
+        QStringLiteral(":/icons/globe.svg"));
+    body_layout->addWidget(website_field_);
     website_edit_->setText(QString::fromStdString(entry_.website));
     website_edit_->setPlaceholderText(tr("example.com"));
 
@@ -365,9 +376,39 @@ void EditEntryDialog::build_ui() {
         watcher->setFuture(client_->estimate_strength_async(pwd));
     });
 
+    // v4.0.0：按条目类型语义化字段标签与显隐
+    apply_type_layout();
+
     // 初始Strong度：通过 update_strength 入口Settings pending_password_ 并启动 debounce
     update_strength(QString::fromStdString(entry_.password));
     entry_name_edit_->setFocus();
+}
+
+void EditEntryDialog::apply_type_layout() {
+    const FieldSemantics sem = field_semantics(entry_.type);
+    const QString star = QStringLiteral(" <span style=\"color:%1;\">*</span>")
+        .arg(Theme::is_dark() ? QStringLiteral("#f56363") : QStringLiteral("#dc2626"));
+
+    auto apply = [&](QLabel* label, const char* text, bool required) {
+        if (!label) return;
+        label->setText(QCoreApplication::translate("FieldSemantics", text)
+                       + (required ? star : QString()));
+        label->setTextFormat(Qt::RichText);
+    };
+    apply(title_label_, sem.title, true);
+    apply(username_label_, sem.username, false);
+    apply(account_label_, sem.account, sem.account_required);
+    apply(password_label_, sem.password, sem.password_required);
+    apply(website_label_, sem.website, false);
+
+    if (username_field_) username_field_->setVisible(sem.show_username);
+    if (account_field_) account_field_->setVisible(sem.show_account);
+    if (password_field_) password_field_->setVisible(sem.show_password);
+    if (strength_row_) strength_row_->setVisible(sem.show_password);
+    if (website_field_) website_field_->setVisible(sem.show_website);
+
+    // 标题随类型变化
+    setWindowTitle(tr("Edit %1").arg(vault_item_type_label(entry_.type)));
 }
 
 void EditEntryDialog::closeEvent(QCloseEvent* event) {
@@ -455,18 +496,19 @@ void EditEntryDialog::on_save_clicked() {
     const QString website = website_edit_->text().trimmed();
     const QString password = password_edit_->text();
 
-    // 必填校验：entry_name / account / password
+    // v4.0.0 必填校验按类型：标题恒必填；其余按字段语义。
+    const FieldSemantics sem = field_semantics(entry_.type);
     if (entry_name.isEmpty()) {
         set_error(tr("Title cannot be empty."));
         entry_name_edit_->setFocus();
         return;
     }
-    if (account.isEmpty()) {
+    if (sem.account_required && account.isEmpty()) {
         set_error(tr("Account cannot be empty."));
         account_edit_->setFocus();
         return;
     }
-    if (password.isEmpty()) {
+    if (sem.password_required && password.isEmpty()) {
         set_error(tr("Password cannot be empty."));
         password_edit_->setFocus();
         return;

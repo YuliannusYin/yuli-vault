@@ -17,6 +17,7 @@
 #include <QString>
 #include <QWidget>
 
+class QButtonGroup;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -46,6 +47,9 @@ public:
     /// 让第一个字段获得焦点（由 MainWindow 在点击「新增」时调用）。
     void focus_first_field();
 
+    /// v4.0.0：切换新建条目的类型（由类型选择器调用）。
+    void set_item_type(int type);
+
 signals:
     /// 新条目保存Success时触发，\p id 为 service 分配的主键。
     void entry_added(int64_t id);
@@ -63,9 +67,12 @@ private slots:
     void on_password_changed(const QString& text);
     void on_save_clicked();
     void on_clear_clicked();
+    void on_type_clicked(int id);
 
 private:
     void build_ui();
+    /// v4.0.0：按类型重映射字段标签/占位符/必填/显隐。
+    void apply_type_layout();
     /// 入口：启动 debounce 计时器，300ms 无新输入后发起异步Strong度评估。
     void update_strength(const QString& password);
     /// UI 更新：根据 service 返回的 StrengthEstimate RefreshStrong度条与文案。
@@ -78,11 +85,27 @@ private:
 
     IpcClient* client_;
 
+    // ── v4.0.0：类型选择器 ──
+    int current_type_ = 1;  ///< core::VaultItemType，默认 Login
+    QButtonGroup* type_group_ = nullptr;
+
+    // 字段 label（按类型改文字）+ 容器（按类型显隐）
+    QLabel* title_label_ = nullptr;
+    QLabel* username_label_ = nullptr;
+    QLabel* account_label_ = nullptr;
+    QLabel* password_label_ = nullptr;
+    QLabel* website_label_ = nullptr;
+    QWidget* username_field_ = nullptr;
+    QWidget* account_field_ = nullptr;
+    QWidget* password_field_ = nullptr;
+    QWidget* website_field_ = nullptr;
+    QWidget* strength_row_widget_ = nullptr;
+
     QLineEdit* entry_name_edit_ = nullptr;  ///< *必填* 条目显示标题
-    QLineEdit* account_edit_ = nullptr;      ///< *必填* 登录Account
-    QLineEdit* username_edit_ = nullptr;     ///< 可选 显示名
-    QLineEdit* password_edit_ = nullptr;     ///< *必填* 明文Password
-    QLineEdit* website_edit_ = nullptr;     ///< 可选 站点 URL
+    QLineEdit* account_edit_ = nullptr;      ///< 语义随类型变化
+    QLineEdit* username_edit_ = nullptr;     ///< 语义随类型变化
+    QLineEdit* password_edit_ = nullptr;     ///< 语义随类型变化
+    QLineEdit* website_edit_ = nullptr;     ///< 语义随类型变化
     TagInputWidget* tag_input_ = nullptr;    ///< Tags芯片输入
     QPlainTextEdit* note_edit_ = nullptr;     ///< Notes（markdown 源码）
     QPushButton* generate_button_ = nullptr;

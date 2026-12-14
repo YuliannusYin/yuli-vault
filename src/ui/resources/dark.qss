@@ -1053,3 +1053,77 @@ QLineEdit[cssClass="tagInput"] {
     border: none;
     background: transparent;
 }
+
+/* =============================================================================
+   v4.0.0 新增：三层侧边栏 + 顶栏全局搜索
+   ============================================================================= */
+
+/* 侧边栏滚动容器：去掉原生边框，与主背景一致 */
+QScrollArea[cssClass="sideScroll"] {
+    background-color: transparent;
+    border: none;
+}
+QScrollArea[cssClass="sideScroll"] QWidget {
+    background-color: transparent;
+}
+
+/* 侧边栏分区标题（CATEGORIES / TAGS） */
+QLabel[cssClass="sideSection"] {
+    color: #5d6880;
+    font-size: 11px;
+    padding: 4px 12px 2px 12px;
+    background-color: transparent;
+}
+
+/* 分类/标签筛选项：比主导航更紧凑，左侧色点由图标承载 */
+QPushButton[cssClass="sideFilter"] {
+    background-color: transparent;
+    color: #8b95a8;
+    border: none;
+    border-radius: 6px;
+    text-align: left;
+    padding: 0 14px;
+    min-height: 32px;
+    font-size: 12px;
+}
+QPushButton[cssClass="sideFilter"]:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+    color: #e8ecf4;
+}
+QPushButton[cssClass="sideFilter"]:checked {
+    background-color: rgba(59, 107, 255, 0.10);
+    color: #7d9bff;
+}
+
+/* 顶栏全局搜索框：胶囊形、更暗的底色，聚焦时蓝色描边 */
+QLineEdit[cssClass="globalSearch"] {
+    background-color: rgba(255, 255, 255, 0.04);
+    color: #e8ecf4;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 18px;
+    padding: 6px 16px;
+    selection-background-color: rgba(59, 107, 255, 0.4);
+}
+QLineEdit[cssClass="globalSearch"]:focus {
+    border-color: #3b6bff;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* 新建条目类型选择器 */
+QPushButton[cssClass="typeChip"] {
+    background-color: rgba(255, 255, 255, 0.03);
+    color: #8b95a8;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 4px 16px;
+    font-size: 12px;
+}
+QPushButton[cssClass="typeChip"]:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #e8ecf4;
+}
+QPushButton[cssClass="typeChip"]:checked {
+    background-color: rgba(59, 107, 255, 0.16);
+    color: #8fb4ff;
+    border-color: rgba(59, 107, 255, 0.5);
+}
