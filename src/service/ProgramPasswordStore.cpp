@@ -25,7 +25,7 @@
 
 #include <sodium.h>
 
-namespace yuli::vault::service {
+namespace pwdvault::service {
 
 namespace {
 
@@ -328,4 +328,4 @@ core::Error ProgramPasswordStore::destroy() {
     return core::Error{};
 }
 
-}  // namespace yuli::vault::service
+}  // namespace pwdvault::service

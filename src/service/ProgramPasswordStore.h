@@ -25,11 +25,11 @@
 #include "core/Result.h"
 #include "core/Types.h"
 
-namespace yuli::vault::core {
+namespace pwdvault::core {
 class ICryptoEngine;
 }
 
-namespace yuli::vault::service {
+namespace pwdvault::service {
 
 /// 程序密码与 encryption_key 持久化存储。
 class ProgramPasswordStore {
@@ -79,4 +79,4 @@ private:
     std::filesystem::path meta_path_;
 };
 
-}  // namespace yuli::vault::service
+}  // namespace pwdvault::service

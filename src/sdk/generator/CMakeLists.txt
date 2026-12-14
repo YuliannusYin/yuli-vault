@@ -2,29 +2,29 @@
 # =============================================================================
 # src/sdk/generator/CMakeLists.txt
 #
-# PwdVault 密码生成引擎。定义 yuli-vault-generator STATIC 库，实现
+# PwdVault 密码生成引擎。定义 pwdvault-generator STATIC 库，实现
 # IPasswordGenerator 抽象接口：
 #   - PasswordGenerator.h/.cpp  密码生成与强度估算
 #
 # RNG 选用 Windows 原生 BCryptGenRandom（密码学安全），链接系统库 bcrypt。
 # =============================================================================
 
-add_library(yuli-vault-generator STATIC
+add_library(pwdvault-generator STATIC
     PasswordGenerator.cpp
 )
 
-target_include_directories(yuli-vault-generator PUBLIC
+target_include_directories(pwdvault-generator PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-target_link_libraries(yuli-vault-generator
+target_link_libraries(pwdvault-generator
     PUBLIC
-        yuli-vault-sdk-core
-        YuliVault::Warnings
+        pwdvault-sdk-core
+        PwdVault::Warnings
     PRIVATE
         bcrypt   # Windows 系统库（CNG: BCryptGenRandom）
 )
 
-add_library(YuliVault::Generator ALIAS yuli-vault-generator)
+add_library(PwdVault::Generator ALIAS pwdvault-generator)
 
-message(STATUS "Yuli Vault: src/sdk/generator/ configured")
+message(STATUS "PwdVault: src/sdk/generator/ 配置完成（STATIC 库，BCryptGenRandom RNG）")

@@ -15,7 +15,7 @@
 
 #include <QString>
 
-using yuli::vault::ui::markdown_to_html;
+using pwdvault::ui::markdown_to_html;
 
 // =============================================================================
 // escape_html 行为

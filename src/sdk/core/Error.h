@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace yuli::vault::core {
+namespace pwdvault::core {
 
 /// 错误类别枚举。
 enum class ErrorCode {
@@ -71,4 +71,4 @@ public:
     std::string message;                 ///< 人类可读错误消息
 };
 
-}  // namespace yuli::vault::core
+}  // namespace pwdvault::core

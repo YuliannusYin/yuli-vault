@@ -15,7 +15,7 @@
 
 #include "IPasswordGenerator.h"
 
-namespace yuli::vault::generator {
+namespace pwdvault::generator {
 
 /// 密码生成器具体实现。
 ///
@@ -36,4 +36,4 @@ public:
     core::StrengthEstimate estimate_strength(const std::string& password) override;
 };
 
-}  // namespace yuli::vault::generator
+}  // namespace pwdvault::generator
